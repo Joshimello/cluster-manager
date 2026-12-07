@@ -130,7 +130,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
           await client`select login_milliseconds from workstation_user_usage where workstation_id=${workstation.id} and user_id=${alice.id}`;
         expect(Number(afterGap.login_milliseconds)).toBe(20000);
         await client`delete from gpu_observations where gpu_id in (${gpuRows[0].id}, ${gpuRows[1].id})`;
-        const { load } = await import('../../../routes/admin/workstations/[id]/+page.server');
+        const { load } = await import('../../../routes/admin/workstations/[id]/users/+page.server');
         const event = (role: string) => ({
           locals: { user: { id: alice.id, role, mustChangePassword: false } },
           params: { id: workstation.id },

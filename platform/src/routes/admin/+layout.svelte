@@ -1,87 +1,94 @@
 <script lang="ts">
   import CalendarCogIcon from '@lucide/svelte/icons/calendar-cog';
-  import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import MonitorCogIcon from '@lucide/svelte/icons/monitor-cog';
   import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
   import UsersIcon from '@lucide/svelte/icons/users';
-  import DownloadIcon from '@lucide/svelte/icons/download';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Separator } from '$lib/components/ui/separator/index.js';
+  import { cn } from '$lib/utils';
+  import type { Component } from 'svelte';
 
-  const sections = [
-    { href: '/admin/users', label: 'Users', icon: UsersIcon },
-    { href: '/admin/workstations', label: 'Workstations', icon: MonitorCogIcon },
-    { href: '/admin/stop-requests', label: 'Stop requests', icon: ShieldAlertIcon },
-    { href: '/admin/reservations', label: 'Reservations', icon: CalendarCogIcon },
-    { href: '/admin/applications', label: 'Connected applications', icon: UsersIcon },
-    { href: '/admin/audit', label: 'Audit history', icon: ClipboardListIcon },
-    { href: '/admin/updates', label: 'Updates', icon: DownloadIcon }
-  ] as const;
+  type NavItem = { href: string; label: string; icon: Component };
+
+  const groups = [
+    {
+      label: 'Compute',
+      items: [
+        { href: resolve('/admin/workstations'), label: 'Workstations', icon: MonitorCogIcon },
+        { href: resolve('/admin/reservations'), label: 'Reservations', icon: CalendarCogIcon },
+        { href: resolve('/admin/stop-requests'), label: 'Stop requests', icon: ShieldAlertIcon }
+      ]
+    },
+    {
+      label: 'People',
+      items: [{ href: resolve('/admin/users'), label: 'Users', icon: UsersIcon }]
+    },
+    {
+      label: 'Platform',
+      items: [
+        { href: resolve('/admin/audit'), label: 'Audit history', icon: ClipboardListIcon },
+        { href: resolve('/admin/updates'), label: 'Updates', icon: DownloadIcon }
+      ]
+    }
+  ] satisfies { label: string; items: NavItem[] }[];
+  const sections = groups.flatMap((group) => group.items);
 
   let { children, data } = $props();
-  let mobileMenuOpen = $state(false);
-  let currentSection = $derived(
-    sections.find(({ href }) => page.url.pathname.startsWith(href))?.label ?? 'Administration'
-  );
+  const isActive = (href: string) =>
+    page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
 </script>
 
-<div class="bg-muted/30 border-b">
-  <div class="mx-auto max-w-7xl px-4 py-2 sm:px-6 lg:hidden">
-    <Button
-      class="w-full justify-between"
-      variant="outline"
-      aria-expanded={mobileMenuOpen}
-      aria-controls="admin-navigation-mobile"
-      onclick={() => (mobileMenuOpen = !mobileMenuOpen)}
-    >
-      {currentSection}<ChevronDownIcon
-        class={mobileMenuOpen ? 'rotate-180' : ''}
-        aria-hidden="true"
-      />
-    </Button>
-    <nav
-      id="admin-navigation-mobile"
-      class="grid gap-1 pt-2"
-      class:hidden={!mobileMenuOpen}
-      aria-label="Administration"
-    >
-      {#each sections as section (section.href)}
-        <Button
-          class="h-11 justify-start"
-          href={resolve(section.href)}
-          variant="ghost"
-          onclick={() => (mobileMenuOpen = false)}
-        >
-          <section.icon
-            data-icon="inline-start"
-          />{section.label}{#if section.href === '/admin/updates' && data.platformUpdateAvailable}<span
-              class="bg-primary ml-1 size-2 rounded-full"
-              aria-label="Update available"
-            ></span>{/if}
-        </Button>
-      {/each}
-    </nav>
-  </div>
+{#snippet navItem(item: NavItem, compact: boolean)}
+  {@const active = isActive(item.href)}
+  <!-- Hrefs are built with resolve() in the groups definition. -->
+  <!-- eslint-disable svelte/no-navigation-without-resolve -->
+  <a
+    href={item.href}
+    aria-current={active ? 'page' : undefined}
+    class={cn(
+      'focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-3',
+      compact ? 'h-8 px-3' : 'h-9 px-2.5',
+      active
+        ? 'bg-muted text-foreground'
+        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+    )}
+  >
+    <item.icon class="size-4" aria-hidden="true" />
+    <span class="truncate">{item.label}</span>
+    {#if item.href === resolve('/admin/updates') && data.platformUpdateAvailable}
+      <span class="bg-primary ml-auto size-2 rounded-full" aria-label="Update available"></span>
+    {/if}
+  </a>
+  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+{/snippet}
+
+<div class="border-b lg:hidden">
   <nav
-    class="mx-auto hidden h-12 w-full max-w-7xl items-center gap-1 px-4 sm:px-6 lg:flex lg:px-8"
+    class="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 sm:px-6"
     aria-label="Administration"
   >
-    <strong class="mr-2 text-sm font-medium">Administration</strong>
-    <Separator orientation="vertical" class="mr-2 h-5" />
-    {#each sections as section (section.href)}
-      <Button href={resolve(section.href)} variant="ghost" size="sm">
-        <section.icon
-          data-icon="inline-start"
-        />{section.label}{#if section.href === '/admin/updates' && data.platformUpdateAvailable}<span
-            class="bg-primary ml-1 size-2 rounded-full"
-            aria-label="Update available"
-          ></span>{/if}
-      </Button>
+    {#each sections as item (item.href)}
+      {@render navItem(item, true)}
     {/each}
   </nav>
 </div>
 
-{@render children()}
+<div class="mx-auto flex w-full max-w-7xl gap-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+  <aside class="hidden w-52 shrink-0 lg:block">
+    <nav class="sticky top-20 grid gap-5" aria-label="Administration">
+      {#each groups as group (group.label)}
+        <div class="grid gap-1">
+          <span class="text-muted-foreground px-2.5 text-xs font-medium">{group.label}</span>
+          {#each group.items as item (item.href)}
+            {@render navItem(item, false)}
+          {/each}
+        </div>
+      {/each}
+    </nav>
+  </aside>
+  <div class="flex min-w-0 flex-1">
+    {@render children()}
+  </div>
+</div>

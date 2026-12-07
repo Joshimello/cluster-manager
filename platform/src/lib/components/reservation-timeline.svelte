@@ -1,24 +1,11 @@
 <script lang="ts">
-  import { enhance } from '$app/forms';
   import { reservationSegmentsForDay, type WeekDay } from '$lib/reservation-week';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Badge } from '$lib/components/ui/badge/index.js';
+  import { bookingStyle } from '$lib/reservation-colors';
+  import ReservationDetailsDialog, {
+    type ReservationDetails
+  } from './reservation-details-dialog.svelte';
 
-  type Booking = {
-    id: string;
-    userId: string;
-    username: string;
-    owner?: string;
-    displayName?: string;
-    workstationName: string;
-    gpuIndex: number;
-    gpuModel?: string;
-    startAt: Date;
-    endAt: Date;
-    quotaKind?: string;
-    overnightSlot?: boolean;
-    isAdminOverride: boolean;
-  };
+  type Booking = ReservationDetails;
   let {
     bookings,
     days,
@@ -32,7 +19,7 @@
     viewerId: string;
     cancelAction?: string | null;
   } = $props();
-  let dialog = $state<HTMLDialogElement>();
+  let detailsOpen = $state(false);
   let selected = $state<Booking | null>(null);
   let rows = $derived(
     days.map((day) => ({
@@ -43,11 +30,6 @@
   let dateTime = $derived(
     new Intl.DateTimeFormat('en-MY', { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   );
-  const hue = (id: string) => {
-    let hash = 0;
-    for (const character of id) hash = (hash * 31 + character.charCodeAt(0)) | 0;
-    return [210, 145, 275, 25, 335, 180, 50, 240][Math.abs(hash) % 8];
-  };
   const owner = (booking: Booking) => booking.owner ?? booking.displayName ?? booking.username;
 </script>
 
@@ -90,12 +72,12 @@
             <button
               type="button"
               class="text-foreground absolute z-10 overflow-hidden rounded-md border px-2 text-left text-xs shadow-sm transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2"
-              style={`top: ${segment.lane * 40 + 8}px; height: 32px; left: calc(${(segment.startMinute / 1440) * 100}% + 2px); width: calc(${((segment.endMinute - segment.startMinute) / 1440) * 100}% - 4px); border-color: hsl(${hue(booking.userId)} 65% 55%); background: color-mix(in srgb, hsl(${hue(booking.userId)} 65% 55%) 22%, var(--background));`}
+              style={`top: ${segment.lane * 40 + 8}px; height: 32px; left: calc(${(segment.startMinute / 1440) * 100}% + 2px); width: calc(${((segment.endMinute - segment.startMinute) / 1440) * 100}% - 4px); ${bookingStyle(booking.userId)}`}
               aria-label={`${owner(booking)}, ${booking.workstationName} GPU ${booking.gpuIndex}, ${dateTime.format(booking.startAt)} to ${dateTime.format(booking.endAt)}. Show reservation details.`}
               title={`${owner(booking)} · ${booking.workstationName} GPU ${booking.gpuIndex}`}
               onclick={() => {
                 selected = booking;
-                dialog?.showModal();
+                detailsOpen = true;
               }}
               ><span class="block truncate font-medium"
                 >{owner(booking)} · {booking.workstationName} GPU {booking.gpuIndex}</span
@@ -112,58 +94,10 @@
   overnight slots. Scroll sideways on smaller screens.
 </p>
 
-<dialog
-  bind:this={dialog}
-  aria-labelledby="reservation-details-title"
-  class="bg-background text-foreground fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border p-6 shadow-xl backdrop:bg-black/50"
->
-  <h2 id="reservation-details-title" class="text-xl font-semibold">Reservation details</h2>
-  {#if selected}
-    <dl class="my-5 grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm">
-      <dt class="text-muted-foreground">Booked by</dt>
-      <dd>
-        {selected.displayName ?? selected.owner ?? selected.username}
-        <span class="text-muted-foreground">({selected.username})</span>
-      </dd>
-      <dt class="text-muted-foreground">Workstation</dt>
-      <dd>{selected.workstationName}</dd>
-      <dt class="text-muted-foreground">GPU</dt>
-      <dd>GPU {selected.gpuIndex}{selected.gpuModel ? ` · ${selected.gpuModel}` : ''}</dd>
-      <dt class="text-muted-foreground">Starts</dt>
-      <dd>{dateTime.format(selected.startAt)}</dd>
-      <dt class="text-muted-foreground">Ends</dt>
-      <dd>{dateTime.format(selected.endAt)}</dd>
-      <dt class="text-muted-foreground">Timezone</dt>
-      <dd>{timeZone}</dd>
-      <dt class="text-muted-foreground">Slot</dt>
-      <dd>
-        <Badge variant="outline"
-          >{selected.isAdminOverride
-            ? 'Admin bypass'
-            : selected.quotaKind === 'dynamic'
-              ? 'Dynamic'
-              : selected.quotaKind === 'standard'
-                ? 'Standard'
-                : 'Existing booking'}</Badge
-        >{#if selected.overnightSlot}<Badge variant="secondary" class="ml-2">Overnight</Badge>{/if}
-      </dd>
-    </dl>
-    <div class="flex justify-end gap-2">
-      {#if cancelAction && selected.userId === viewerId && selected.endAt.getTime() > Date.now()}
-        <form
-          method="POST"
-          action={cancelAction}
-          use:enhance={() =>
-            async ({ result, update }) => {
-              if (result.type === 'success') dialog?.close();
-              await update();
-            }}
-        >
-          <input type="hidden" name="reservationId" value={selected.id} />
-          <Button type="submit" variant="destructive">Cancel reservation</Button>
-        </form>
-      {/if}
-      <Button type="button" variant="outline" onclick={() => dialog?.close()}>Close</Button>
-    </div>
-  {/if}
-</dialog>
+<ReservationDetailsDialog
+  booking={selected}
+  bind:open={detailsOpen}
+  {timeZone}
+  {viewerId}
+  {cancelAction}
+/>

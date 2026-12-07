@@ -7,21 +7,24 @@
   import XIcon from '@lucide/svelte/icons/x';
   import { browser } from '$app/environment';
   import { invalidateAll } from '$app/navigation';
+  import { page } from '$app/state';
   import { resolve } from '$app/paths';
   import { Button } from '$lib/components/ui/button/index.js';
   import '../app.css';
 
   const navigation = [
     { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboardIcon },
-    { href: '/admin/users', label: 'Administration', icon: SettingsIcon },
+    { href: '/admin', label: 'Administration', icon: SettingsIcon },
     { href: '/settings', label: 'Account', icon: UserRoundCogIcon }
   ] as const;
 
   let { data, children } = $props();
+  const isActive = (href: string) =>
+    page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
   let detectingTimeZone = false;
   let mobileMenuOpen = $state(false);
   let visibleNavigation = $derived(
-    navigation.filter(({ href }) => href !== '/admin/users' || data.user?.role === 'admin')
+    navigation.filter(({ href }) => href !== '/admin' || data.user?.role === 'admin')
   );
 
   $effect(() => {
@@ -61,6 +64,7 @@
       onclick={() => (mobileMenuOpen = false)}
     >
       <BoxesIcon class="size-5" aria-hidden="true" />
+      <span class="hidden text-sm sm:inline">Cluster Manager</span>
     </a>
     {#if data.user && !data.user.mustChangePassword}
       <Button
@@ -81,7 +85,12 @@
       {#if data.user}
         {#if !data.user.mustChangePassword}
           {#each visibleNavigation as item (item.href)}
-            <Button href={resolve(item.href)} variant="ghost" size="sm">
+            <Button
+              href={resolve(item.href)}
+              variant={isActive(item.href) ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-current={isActive(item.href) ? 'page' : undefined}
+            >
               <item.icon data-icon="inline-start" />{item.label}
             </Button>
           {/each}
@@ -103,7 +112,8 @@
           <Button
             class="h-11 justify-start"
             href={resolve(item.href)}
-            variant="ghost"
+            variant={isActive(item.href) ? 'secondary' : 'ghost'}
+            aria-current={isActive(item.href) ? 'page' : undefined}
             onclick={() => (mobileMenuOpen = false)}
           >
             <item.icon data-icon="inline-start" />{item.label}

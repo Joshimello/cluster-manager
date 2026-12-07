@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 
 import { requireReadyUser } from '$lib/server/auth/guards';
@@ -21,6 +21,17 @@ import type { Actions, PageServerLoad } from './$types';
 
 function formString(formData: FormData, name: string): string {
   return String(formData.get(name) ?? '');
+}
+
+type ReservationState = 'cancelled' | 'completed' | 'current' | 'upcoming';
+
+function reservationState(
+  reservation: { status: string; startAt: Date; endAt: Date },
+  now: Date
+): ReservationState {
+  if (reservation.status === 'cancelled') return 'cancelled';
+  if (reservation.endAt <= now) return 'completed';
+  return reservation.startAt <= now ? 'current' : 'upcoming';
 }
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -111,33 +122,34 @@ export const load: PageServerLoad = async ({ locals }) => {
     )
     .orderBy(asc(reservations.startAt), asc(gpus.localIndex));
 
-  const history = await getDatabase()
+  // The dashboard only lists the past week of a user's own reservations plus everything
+  // still current or upcoming. Older rows stay in the database for usage accounting.
+  const historyCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const myReservations = await getDatabase()
     .select({
       id: reservations.id,
       status: reservations.status,
+      gpuId: gpus.id,
       gpuIndex: gpus.localIndex,
       gpuModel: gpus.model,
       workstationName: workstations.name,
+      userId: reservations.userId,
+      username: users.username,
+      displayName: users.displayName,
+      quotaKind: reservations.quotaKind,
+      overnightSlot: reservations.overnightSlot,
       startAt: reservations.startAt,
       endAt: reservations.endAt,
       cancelledAt: reservations.cancelledAt,
-      cancellationReason: reservations.cancellationReason,
       isAdminOverride: reservations.isAdminOverride
     })
     .from(reservations)
+    .innerJoin(users, eq(reservations.userId, users.id))
     .innerJoin(gpus, eq(reservations.gpuId, gpus.id))
     .innerJoin(workstations, eq(gpus.workstationId, workstations.id))
-    .where(
-      and(
-        eq(reservations.userId, user.id),
-        or(
-          eq(reservations.status, 'cancelled'),
-          and(eq(reservations.status, 'active'), lt(reservations.endAt, now))
-        )
-      )
-    )
+    .where(and(eq(reservations.userId, user.id), gt(reservations.endAt, historyCutoff)))
     .orderBy(desc(reservations.startAt))
-    .limit(50);
+    .limit(200);
 
   return {
     user,
@@ -153,7 +165,10 @@ export const load: PageServerLoad = async ({ locals }) => {
       mine: reservation.userId === user.id,
       state: reservation.startAt <= now ? 'current' : 'upcoming'
     })),
-    history,
+    myReservations: myReservations.map((reservation) => ({
+      ...reservation,
+      state: reservationState(reservation, now)
+    })),
     timeZone,
     todayKey: localDateKey(now, timeZone),
     calendarDays: slotCalendar(now, timeZone),

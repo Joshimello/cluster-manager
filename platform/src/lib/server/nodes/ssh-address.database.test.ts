@@ -31,7 +31,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
       try {
         const { POST } = await import('../../../routes/api/node/v1/heartbeat/+server');
         const { GET } = await import('../../../routes/api/node/v1/desired-state/+server');
-        const { actions } = await import('../../../routes/admin/workstations/[id]/+page.server');
+        const { actions } =
+          await import('../../../routes/admin/workstations/[id]/settings/+page.server');
         const { load } = await import('../../../routes/dashboard/+page.server');
         const admin = {
           id: actor.id,

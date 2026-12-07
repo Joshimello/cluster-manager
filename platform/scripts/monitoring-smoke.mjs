@@ -171,7 +171,7 @@ try {
   assert.ok(userHistory.workstations[0].points.length > 0);
   assert.equal(userHistory.workstations[0].gpus.length, 2);
 
-  const adminMonitoring = await admin.request(`/admin/workstations/${ws02.id}`);
+  const adminMonitoring = await admin.request(`/admin/workstations/${ws02.id}/monitoring`);
   assert.equal(adminMonitoring.status, 200);
   const adminHTML = await adminMonitoring.text();
   assert.match(adminHTML, /arguments and environment variables are never collected/i);

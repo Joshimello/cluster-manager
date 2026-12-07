@@ -1,8 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { enhance } from '$app/forms';
+  import type { SubmitFunction } from '@sveltejs/kit';
   import { invalidateAll } from '$app/navigation';
   import { allocateReservationSlots, dynamicAllowance, quotaWeek } from '$lib/reservation-limits';
-  import ReservationTimeline from '$lib/components/reservation-timeline.svelte';
+  import GpuAvailabilityBoard, {
+    type BoardDay,
+    type BoardGpu,
+    type BoardSlot
+  } from '$lib/components/gpu-availability-board.svelte';
+  import PageHeader from '$lib/components/page-header.svelte';
+  import ReservationDetailsDialog, {
+    type ReservationDetails
+  } from '$lib/components/reservation-details-dialog.svelte';
+  import * as Empty from '$lib/components/ui/empty/index.js';
+  import { Switch } from '$lib/components/ui/switch/index.js';
+  import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
   import FeedbackAlert from '$lib/components/feedback-alert.svelte';
   import StatusBadge from '$lib/components/status-badge.svelte';
   import { Badge } from '$lib/components/ui/badge/index.js';
@@ -14,11 +27,58 @@
   import * as Table from '$lib/components/ui/table/index.js';
 
   let { data, form } = $props();
-  let reserveDialog = $state<HTMLDialogElement>();
+  let availableOnly = $state(false);
+  let workstationFilter = $state('all');
+  let detailsOpen = $state(false);
+  let detailsBooking = $state<ReservationDetails | null>(null);
+  let workstationOptions = $derived(
+    [...new Map(data.gpus.map((gpu) => [gpu.workstationId, gpu])).values()].map((gpu) => ({
+      id: gpu.workstationId,
+      label: gpu.workstationDisplayName
+    }))
+  );
+  let visibleGpus = $derived(
+    data.gpus.filter(
+      (gpu) => workstationFilter === 'all' || gpu.workstationId === workstationFilter
+    )
+  );
+  let selectedGpu = $derived(data.gpus.find((gpu) => gpu.id === selectedGpuId));
+  function freeSlotsOn(day: BoardDay) {
+    return day.slots.reduce(
+      (total, slot) =>
+        total +
+        (Date.parse(slot.endAt) <= nowMs
+          ? 0
+          : visibleGpus.filter(
+              (gpu) =>
+                !data.schedule.some(
+                  (booking) =>
+                    booking.gpuId === gpu.id &&
+                    booking.startAt.getTime() < Date.parse(slot.endAt) &&
+                    booking.endAt.getTime() > Date.parse(slot.startAt)
+                )
+            ).length),
+      0
+    );
+  }
+  function showBooking(booking: ReservationDetails) {
+    detailsBooking = booking;
+    detailsOpen = true;
+  }
+  function boardToggle(gpu: BoardGpu, slot: BoardSlot) {
+    nowMs = Date.now();
+    if (gpu.id !== selectedGpuId) {
+      gpuChoice = gpu.id;
+      slotChoices = [slot.startAt];
+      return;
+    }
+    toggleSlot(slot);
+  }
   let gpuChoice = $state<string | null>(null);
   let dayChoice = $state<string | null>(null);
   let slotChoices = $state<string[] | null>(null);
   let bypass = $state(false);
+  let submitting = $state(false);
   let nowMs = $state(Date.now());
   let selectedGpuId = $derived(
     gpuChoice ??
@@ -70,13 +130,78 @@
       : 0
   );
   let week = $derived(quotaWeek(selectedDayKey));
-  let dateTime = $derived(
-    new Intl.DateTimeFormat('en-MY', {
-      timeZone: data.timeZone,
-      dateStyle: 'medium',
-      timeStyle: 'short'
+  let currentWeek = $derived(quotaWeek(data.todayKey));
+  let quotas = $derived([
+    {
+      label: week === currentWeek ? 'Standard this week' : 'Standard that week',
+      left: Math.max(0, data.policy.standardSlotsPerWeek - (data.usage.standardByWeek[week] ?? 0)),
+      total: data.policy.standardSlotsPerWeek
+    },
+    ...data.calendarDays.slice(0, 3).map((day, index) => {
+      const total = dynamicAllowance(day.key, data.todayKey, data.policy);
+      return {
+        label: `Dynamic ${['today', 'tomorrow', day.label][index]}`,
+        left: Math.max(0, total - (data.usage.dynamicByDate[day.key] ?? 0)),
+        total
+      };
+    }),
+    {
+      label: week === currentWeek ? 'Overnight this week' : 'Overnight that week',
+      left: Math.max(
+        0,
+        data.policy.overnightSlotsPerWeek - (data.usage.overnightByWeek[week] ?? 0)
+      ),
+      total: data.policy.overnightSlotsPerWeek
+    }
+  ]);
+  const stateOrder = { current: 0, upcoming: 1, completed: 2, cancelled: 2 } as const;
+  let reservationRows = $derived(
+    data.myReservations.toSorted((left, right) => {
+      const byState = stateOrder[left.state] - stateOrder[right.state];
+      if (byState) return byState;
+      const delta = left.startAt.getTime() - right.startAt.getTime();
+      return left.state === 'upcoming' ? delta : -delta;
     })
   );
+  const stateLabels = {
+    current: 'In progress',
+    upcoming: 'Upcoming',
+    completed: 'Completed',
+    cancelled: 'Cancelled'
+  } as const;
+  let dayFormat = $derived(
+    new Intl.DateTimeFormat('en-MY', {
+      timeZone: data.timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short'
+    })
+  );
+  const shortDay = new Intl.DateTimeFormat('en-MY', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric'
+  });
+  let timeFormat = $derived(
+    new Intl.DateTimeFormat('en-MY', {
+      timeZone: data.timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    })
+  );
+  const submitReservation: SubmitFunction = () => {
+    submitting = true;
+    nowMs = Date.now();
+    return async ({ result, update }) => {
+      if (result.type === 'success') {
+        slotChoices = [];
+        bypass = false;
+      }
+      await update({ reset: false });
+      submitting = false;
+    };
+  };
   const reservationAt = (slot: { startAt: string; endAt: string }) =>
     data.schedule.find(
       (booking) =>
@@ -85,27 +210,43 @@
         booking.endAt.getTime() > Date.parse(slot.startAt)
     );
   function slotAvailable(slot: { startAt: string; endAt: string }) {
-    return Date.parse(slot.startAt) > nowMs && !reservationAt(slot);
+    return Date.parse(slot.endAt) > nowMs && !reservationAt(slot);
   }
   function toggleSlot(slot: { startAt: string; endAt: string }) {
     if (selectedStarts.includes(slot.startAt))
       slotChoices = selectedStarts.filter((start) => start !== slot.startAt);
     else if (slotAvailable(slot)) slotChoices = [...selectedStarts, slot.startAt];
   }
-  function openReservationDialog() {
-    nowMs = Date.now();
-    reserveDialog?.showModal();
-  }
   $effect(() => {
-    if (form?.action === 'create' && !form.success && reserveDialog && !reserveDialog.open) {
-      bypass = form.values?.adminOverride ?? false;
-      reserveDialog.showModal();
+    if (form?.action === 'create' && !form.success) bypass = form.values?.adminOverride ?? false;
+  });
+  // Remember the viewer's filters in this browser so the board opens the way they left it.
+  const filterStorageKey = 'cluster-manager.dashboard-filters';
+  let filtersRestored = false;
+  onMount(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(filterStorageKey) ?? '{}');
+      if (workstationOptions.some((option) => option.id === saved.workstation))
+        workstationFilter = saved.workstation;
+      if (typeof saved.availableOnly === 'boolean') availableOnly = saved.availableOnly;
+    } catch {
+      // Storage can be unavailable (private mode, blocked site data); defaults are fine.
+    }
+    filtersRestored = true;
+  });
+  $effect(() => {
+    const filters = { workstation: workstationFilter, availableOnly };
+    if (!filtersRestored) return;
+    try {
+      localStorage.setItem(filterStorageKey, JSON.stringify(filters));
+    } catch {
+      // Ignore storage failures; filters simply will not persist.
     }
   });
   onMount(() => {
     const timer = window.setInterval(() => {
       nowMs = Date.now();
-      if (!document.querySelector('dialog[open]')) void invalidateAll();
+      if (!submitting && !document.querySelector('[role="dialog"]')) void invalidateAll();
     }, 30_000);
     return () => window.clearInterval(timer);
   });
@@ -113,204 +254,207 @@
 
 <svelte:head><title>Dashboard</title></svelte:head>
 <main class="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
-  <div class="flex flex-wrap items-start justify-between gap-4">
-    <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>
-    <Button disabled={data.gpus.length === 0} onclick={openReservationDialog}>Reserve a GPU</Button>
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <PageHeader
+      title="Dashboard"
+      description={`Book GPUs and find your workstation access. Times are shown in ${data.timeZone}.`}
+    />
   </div>
-  {#if form?.message}<FeedbackAlert message={form.message} success={form.success} />{/if}
 
-  {#if data.gpus.length > 0}
-    <dialog
-      id="reserve-gpu-dialog"
-      bind:this={reserveDialog}
-      aria-labelledby="reserve-gpu-title"
-      class="bg-background text-foreground fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(52rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border p-6 shadow-xl backdrop:bg-black/50"
-    >
-      <div class="mb-5 flex items-start justify-between gap-4">
-        <div>
-          <h2 id="reserve-gpu-title" class="text-xl font-semibold">Reserve a GPU</h2>
-          <p class="text-muted-foreground mt-1 text-sm">
-            Select one or more slots across the dates below. Daytime slots are 2 hours; overnight
-            slots are 4 hours. All times are {data.timeZone}.
-          </p>
-        </div>
-        <Button variant="outline" onclick={() => reserveDialog?.close()}>Close</Button>
-      </div>
-      {#if form?.action === 'create' && !form.success && form.message}<FeedbackAlert
-          message={form.message}
-        />{/if}
-      <div class="mb-4 flex flex-wrap gap-2" role="group" aria-label="Booking allowances remaining">
-        <Badge
-          variant="secondary"
-          class="h-auto py-1"
-          title={`Standard slots remaining for the week starting ${week}`}
-        >
-          Standard: {Math.max(
-            0,
-            data.policy.standardSlotsPerWeek - (data.usage.standardByWeek[week] ?? 0)
-          )} left/week
-        </Badge>
-        {#each data.calendarDays.slice(0, 3) as day, index (day.key)}
-          <Badge
-            variant="outline"
-            class="h-auto py-1"
-            title={`Dynamic slots remaining for ${day.label}`}
-          >
-            Dynamic {['today', 'tomorrow', 'in 2 days'][index]}: {Math.max(
-              0,
-              dynamicAllowance(day.key, data.todayKey, data.policy) -
-                (data.usage.dynamicByDate[day.key] ?? 0)
-            )} left
-          </Badge>
-        {/each}
-        <Badge
-          variant="secondary"
-          class="h-auto py-1"
-          title={`Overnight slots remaining for the week starting ${week}`}
-        >
-          Overnight: {Math.max(
-            0,
-            data.policy.overnightSlotsPerWeek - (data.usage.overnightByWeek[week] ?? 0)
-          )} left/week
-        </Badge>
-      </div>
-      <div class="my-4 grid gap-2">
-        <Label for="reservation-gpu">GPU</Label>
-        <Select.Root
-          type="single"
-          value={selectedGpuId}
-          onValueChange={(value) => {
-            gpuChoice = value;
-            slotChoices = [];
-          }}
-          items={data.gpus.map((gpu) => ({
-            value: gpu.id,
-            label: `${gpu.workstationName} · GPU ${gpu.index} — ${gpu.model}`
-          }))}
-        >
-          <Select.Trigger id="reservation-gpu"><Select.Value /></Select.Trigger><Select.Content
-            portalProps={{ to: '#reserve-gpu-dialog' }}
-            >{#each data.gpus as gpu (gpu.id)}<Select.Item value={gpu.id}
-                >{gpu.workstationName} · GPU {gpu.index} — {gpu.model}</Select.Item
-              >{/each}</Select.Content
-          >
-        </Select.Root>
-      </div>
-      <div class="my-4 flex gap-2 overflow-x-auto pb-2" aria-label="Reservation dates">
-        {#each data.calendarDays as day (day.key)}<Button
-            variant={selectedDayKey === day.key ? 'default' : 'outline'}
-            aria-pressed={selectedDayKey === day.key}
-            onclick={() => {
-              dayChoice = day.key;
-            }}>{day.label}</Button
-          >{/each}
-      </div>
-      <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-        {#each currentDay?.slots ?? [] as slot (slot.startAt)}
-          {@const booking = reservationAt(slot)}
-          <Button
-            variant={selectedStarts.includes(slot.startAt) ? 'default' : 'outline'}
-            class="h-auto min-h-16 flex-col gap-1 py-3"
-            disabled={!slotAvailable(slot)}
-            aria-pressed={selectedStarts.includes(slot.startAt)}
-            onclick={() => toggleSlot(slot)}
-          >
-            <span>{slot.label}</span><span class="text-xs opacity-75"
-              >{booking
-                ? booking.owner
-                : Date.parse(slot.startAt) <= nowMs
-                  ? 'Past'
-                  : slot.overnight
-                    ? '4h · Overnight'
-                    : '2h · Daytime'}</span
-            >
-          </Button>
-        {/each}
-      </div>
-      {#if selectedSlots.length}
-        <div class="mt-4 grid gap-2" aria-label="Selected reservation slots" aria-live="polite">
-          <div class="flex items-center justify-between gap-2">
-            <strong class="text-sm"
-              >{selectedSlots.length}
-              {selectedSlots.length === 1 ? 'slot selected' : 'slots selected'}</strong
-            >
-            <Button variant="ghost" size="sm" onclick={() => (slotChoices = [])}
-              >Clear selection</Button
-            >
-          </div>
-          <div class="flex flex-wrap gap-2">
-            {#each selectedSlots as slot (slot.startAt)}
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Remove ${slot.dayLabel} ${slot.label}`}
-                onclick={() => toggleSlot(slot)}
-                >{slot.dayLabel} · {slot.label} <span aria-hidden="true">×</span></Button
-              >
-            {/each}
-          </div>
-          <p class="text-muted-foreground text-sm">
-            Each slot creates a separate reservation. All selected slots are reserved together.
-          </p>
-          {#if unavailableSelection}<p class="text-destructive text-sm">
-              Some selected slots are no longer available. Remove them before reserving.
-            </p>{/if}
-        </div>
-      {/if}
-      <form method="POST" action="?/create" class="mt-5 grid gap-4">
-        <input type="hidden" name="gpuId" value={selectedGpuId} />
-        <input type="hidden" name="dayKey" value={selectedDayKey} />
-        {#each selectedSlots as slot (slot.startAt)}
-          <input type="hidden" name="startAt" value={slot.startAt} />
-          <input type="hidden" name="endAt" value={slot.endAt} />
-        {/each}
-        {#if data.user.role === 'admin'}
-          <Label class="flex items-center gap-2"
-            ><input type="checkbox" name="adminOverride" value="true" bind:checked={bypass} />Bypass
-            booking limits</Label
-          >
-          {#if bypass}<div class="grid gap-2">
-              <Label for="dashboard-override-reason">Bypass reason</Label><Input
-                id="dashboard-override-reason"
-                name="overrideReason"
-                required
-                minlength={3}
-                maxlength={500}
-                value={form?.action === 'create' ? (form.values?.overrideReason ?? '') : ''}
-              />
-            </div>{/if}
-        {/if}
-        <div
-          class="bg-muted/40 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4"
-        >
-          <div class="text-sm">
-            {#if data.user.role === 'admin' && bypass}Admin bypass — no quota consumed.{:else if allocation && 'kinds' in allocation}<strong
-                >{dynamicCount} dynamic · {standardCount} standard</strong
-              > slots will be used.{:else if allocation && 'error' in allocation}<span
-                class="text-destructive">{allocation.error}</span
-              >{:else}Choose slots to see which allowances they use.{/if}
-          </div>
-          <Button type="submit" disabled={!selectedValid}
-            >{selectedSlots.length > 1
-              ? `Reserve ${selectedSlots.length} slots`
-              : 'Reserve GPU'}</Button
-          >
-        </div>
-      </form>
-    </dialog>
+  {#if form?.message && !(form.action === 'create' && !form.success)}
+    <FeedbackAlert message={form.message} success={form.success} />
   {/if}
 
-  <section class="min-w-0" aria-label="Seven-day reservation schedule">
-    <ReservationTimeline
-      bookings={data.schedule}
-      days={data.calendarDays}
-      timeZone={data.timeZone}
-      viewerId={data.user.id}
-    />
-    {#if data.schedule.length === 0}
-      <p class="text-muted-foreground mt-4 text-sm">No bookings in this view.</p>
-    {/if}
-  </section>
+  {#if data.gpus.length === 0}
+    <Empty.Root class="border">
+      <Empty.Header>
+        <Empty.Title>No GPUs available to you</Empty.Title>
+        <Empty.Description>
+          GPUs appear here once an administrator assigns you to a workstation.
+        </Empty.Description>
+      </Empty.Header>
+    </Empty.Root>
+  {:else}
+    <section class="grid min-w-0 gap-3" aria-label="GPU availability">
+      <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <ToggleGroup.Root
+          type="single"
+          variant="outline"
+          spacing={1}
+          value={selectedDayKey}
+          onValueChange={(value) => {
+            if (value) dayChoice = value;
+          }}
+          class="flex max-w-full min-w-0 justify-start overflow-x-auto"
+          aria-label="Day"
+        >
+          {#each data.calendarDays as day, index (day.key)}
+            {@const free = freeSlotsOn(day)}
+            <ToggleGroup.Item
+              value={day.key}
+              title={day.label}
+              class="h-auto min-w-16 flex-col items-start gap-0 px-2.5 py-1"
+            >
+              <span class="text-sm font-medium whitespace-nowrap"
+                >{index === 0 ? 'Today' : shortDay.format(new Date(`${day.key}T12:00:00Z`))}</span
+              >
+              <span
+                class={[
+                  'text-[11px] tabular-nums',
+                  free === 0 ? 'text-muted-foreground' : 'text-emerald-700 dark:text-emerald-400'
+                ]}>{free} free</span
+              >
+            </ToggleGroup.Item>
+          {/each}
+        </ToggleGroup.Root>
+        <div class="flex min-w-0 items-center gap-2">
+          {#if workstationOptions.length > 1}
+            <Select.Root
+              type="single"
+              bind:value={workstationFilter}
+              items={[
+                { value: 'all', label: 'All workstations' },
+                ...workstationOptions.map((option) => ({ value: option.id, label: option.label }))
+              ]}
+            >
+              <Select.Trigger class="w-56 max-w-[60vw]" aria-label="Filter by workstation"
+                ><Select.Value /></Select.Trigger
+              >
+              <Select.Content>
+                <Select.Item value="all">All workstations</Select.Item>
+                {#each workstationOptions as option (option.id)}
+                  <Select.Item value={option.id}>{option.label}</Select.Item>
+                {/each}
+              </Select.Content>
+            </Select.Root>
+          {/if}
+          <Label
+            class="flex h-9 shrink-0 items-center gap-2 rounded-md border px-2.5 text-sm font-normal"
+          >
+            <Switch bind:checked={availableOnly} size="sm" />Free only
+          </Label>
+        </div>
+      </div>
+      {#if currentDay}
+        <GpuAvailabilityBoard
+          gpus={visibleGpus}
+          bookings={data.schedule}
+          day={currentDay}
+          {nowMs}
+          {availableOnly}
+          {selectedGpuId}
+          {selectedStarts}
+          onToggleSlot={boardToggle}
+          onShowBooking={showBooking}
+        />
+      {/if}
+      <div class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <span class="flex items-center gap-1.5"
+          ><span class="size-3 rounded border border-dashed"></span>Free — click to select</span
+        >
+        <span class="flex items-center gap-1.5"
+          ><span class="bg-primary size-3 rounded"></span>Selected</span
+        >
+        <span class="flex items-center gap-1.5"
+          ><span class="ring-foreground/70 size-3 rounded border bg-sky-500/20 ring-1"></span>Your
+          booking</span
+        >
+        <span class="flex items-center gap-1.5"
+          ><span class="size-3 rounded border bg-violet-500/20"></span>Booked (colour per person)</span
+        >
+        <span class="flex items-center gap-1.5"><span class="h-3 w-px bg-red-500"></span>Now</span>
+      </div>
+    </section>
+  {/if}
+
+  {#if selectedSlots.length > 0 && selectedGpu}
+    <form
+      method="POST"
+      action="?/create"
+      use:enhance={submitReservation}
+      class="bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky bottom-4 z-40 grid gap-3 rounded-xl border p-3 shadow-lg backdrop-blur"
+      aria-live="polite"
+    >
+      <input type="hidden" name="gpuId" value={selectedGpuId} />
+      <input type="hidden" name="dayKey" value={selectedDayKey} />
+      {#each selectedSlots as slot (slot.startAt)}
+        <input type="hidden" name="startAt" value={slot.startAt} />
+        <input type="hidden" name="endAt" value={slot.endAt} />
+      {/each}
+      {#if bypass}<input type="hidden" name="adminOverride" value="true" />{/if}
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="grid min-w-0 gap-0.5 text-sm">
+          <strong
+            >{selectedSlots.length}
+            {selectedSlots.length === 1 ? 'slot' : 'slots'} on {selectedGpu.workstationName} · GPU {selectedGpu.index}</strong
+          >
+          <span class="text-muted-foreground truncate text-xs"
+            >{selectedSlots.map((slot) => `${slot.dayLabel} ${slot.label}`).join(', ')}</span
+          >
+          <span class="text-xs">
+            {#if unavailableSelection}<span class="text-destructive"
+                >Some selected slots are no longer available.</span
+              >{:else if data.user.role === 'admin' && bypass}Admin bypass — no allowance used.{:else if allocation && 'kinds' in allocation}Uses
+              {dynamicCount} dynamic · {standardCount} standard{:else if allocation && 'error' in allocation}<span
+                class="text-destructive">{allocation.error}</span
+              >{/if}
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          {#if data.user.role === 'admin'}
+            <Label class="flex h-9 items-center gap-2 px-1 text-sm font-normal">
+              <Switch bind:checked={bypass} size="sm" />Bypass limits
+            </Label>
+          {/if}
+          <Button type="button" variant="ghost" onclick={() => (slotChoices = [])}>Clear</Button>
+          <Button type="submit" disabled={!selectedValid || submitting}
+            >{submitting
+              ? 'Reserving…'
+              : selectedSlots.length > 1
+                ? `Reserve ${selectedSlots.length} slots`
+                : 'Reserve slot'}</Button
+          >
+        </div>
+      </div>
+      <div
+        class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t pt-2 text-xs"
+        aria-label="Booking allowances remaining"
+      >
+        <span>Remaining:</span>
+        {#each quotas as quota (quota.label)}
+          <span
+            >{quota.label}
+            <strong
+              class={['tabular-nums', quota.left === 0 ? 'text-destructive' : 'text-foreground']}
+              >{quota.left}/{quota.total}</strong
+            ></span
+          >
+        {/each}
+      </div>
+      {#if data.user.role === 'admin' && bypass}
+        <Input
+          name="overrideReason"
+          aria-label="Bypass reason"
+          placeholder="Reason for bypassing limits"
+          required
+          minlength={3}
+          maxlength={500}
+          value={form?.action === 'create' ? (form.values?.overrideReason ?? '') : ''}
+        />
+      {/if}
+      {#if form?.action === 'create' && !form.success && form.message}
+        <p class="text-destructive text-sm">{form.message}</p>
+      {/if}
+    </form>
+  {/if}
+
+  <ReservationDetailsDialog
+    booking={detailsBooking}
+    bind:open={detailsOpen}
+    timeZone={data.timeZone}
+    viewerId={data.user.id}
+  />
   {#if data.assignments.length > 0}
     <section class="grid gap-3" aria-labelledby="workstation-access-heading">
       <div>
@@ -363,34 +507,52 @@
   {/if}
   <Card.Root>
     <Card.Header>
-      <Card.Title>Your reservation history</Card.Title>
-      <Card.Description>Completed and cancelled bookings are retained.</Card.Description>
+      <Card.Title>Your reservations</Card.Title>
+      <Card.Description
+        >Current and upcoming bookings, plus the past 7 days. Select one for details or to cancel
+        it.</Card.Description
+      >
     </Card.Header>
-    <Card.Content class={data.history.length > 0 ? 'px-0' : undefined}>
-      {#if data.history.length === 0}
-        <p class="text-muted-foreground text-sm">No completed or cancelled reservations.</p>
+    <Card.Content class={reservationRows.length > 0 ? 'px-0' : undefined}>
+      {#if reservationRows.length === 0}
+        <p class="text-muted-foreground text-sm">No reservations in the past week.</p>
       {:else}
         <Table.Root>
           <Table.Header>
             <Table.Row>
               <Table.Head class="pl-6">GPU</Table.Head>
-              <Table.Head>Start</Table.Head>
-              <Table.Head>End</Table.Head>
-              <Table.Head class="pr-6">Result</Table.Head>
+              <Table.Head>Day</Table.Head>
+              <Table.Head>Time</Table.Head>
+              <Table.Head class="pr-6">Status</Table.Head>
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {#each data.history as reservation (reservation.id)}
-              <Table.Row>
+            {#each reservationRows as reservation (reservation.id)}
+              <Table.Row
+                class={[
+                  'cursor-pointer',
+                  (reservation.state === 'completed' || reservation.state === 'cancelled') &&
+                    'text-muted-foreground'
+                ]}
+                onclick={() => showBooking(reservation)}
+              >
                 <Table.Cell class="pl-6 font-medium"
                   >{reservation.workstationName} · GPU {reservation.gpuIndex}</Table.Cell
                 >
-                <Table.Cell>{dateTime.format(reservation.startAt)}</Table.Cell>
-                <Table.Cell>{dateTime.format(reservation.endAt)}</Table.Cell>
+                <Table.Cell>{dayFormat.format(reservation.startAt)}</Table.Cell>
+                <Table.Cell class="tabular-nums"
+                  >{timeFormat.format(reservation.startAt)}–{timeFormat.format(
+                    reservation.endAt
+                  )}</Table.Cell
+                >
                 <Table.Cell class="pr-6">
-                  <StatusBadge
-                    status={reservation.status === 'cancelled' ? 'cancelled' : 'completed'}
-                  />
+                  <Badge
+                    variant={reservation.state === 'current'
+                      ? 'default'
+                      : reservation.state === 'upcoming'
+                        ? 'outline'
+                        : 'secondary'}>{stateLabels[reservation.state]}</Badge
+                  >
                 </Table.Cell>
               </Table.Row>
             {/each}

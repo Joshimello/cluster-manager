@@ -304,7 +304,7 @@ describe.skipIf(!runDatabaseTests)('administrative deletion database integration
         )
       ).toBe(false);
       const { actions: detailActions } =
-        await import('../../routes/admin/workstations/[id]/+page.server');
+        await import('../../routes/admin/workstations/[id]/settings/+page.server');
       const workstationStatusAction = detailActions.setStatus!;
       expect(
         await workstationStatusAction({

@@ -67,15 +67,15 @@
     )
   ).toISOString()}
 >
-  <main class="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
+  <div class="grid w-full min-w-0 content-start gap-6">
     <Button
       variant="ghost"
       size="sm"
-      href={resolve(`/admin/workstations/${data.workstation.id}`)}
+      href={resolve(`/admin/workstations/${data.workstation.id}/diagnostics`)}
       class="w-fit"
     >
       <ArrowLeftIcon aria-hidden="true" />
-      {data.workstation.name}
+      All diagnostics
     </Button>
 
     <div class="flex flex-wrap items-end justify-between gap-4">
@@ -207,5 +207,5 @@
         ></Card.Root
       >
     {/if}
-  </main>
+  </div>
 </MonitoringHistoryProvider>

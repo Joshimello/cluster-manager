@@ -13,7 +13,8 @@ export function validateReservationWindow(
   if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime()))
     return 'Enter a valid start and end time.';
   if (endAt <= startAt) return 'End time must be after start time.';
-  if (startAt < now) return 'Start time cannot be in the past.';
+  // The slot in progress may still be booked; only slots that have already ended are refused.
+  if (endAt <= now) return 'That slot has already ended.';
   if (options.adminOverride) {
     if (
       [startAt, endAt].some((date) => date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0)

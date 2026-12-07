@@ -3,17 +3,20 @@
 ## Booking slots and limits
 
 The shared schedule defaults to UTC, independently of account display timezone
-preferences. It shows today and the next six days, with time running horizontally
-and days vertically. Click a colored reservation bar to view its owner, GPU,
-times, and slot type.
+preferences. The dashboard board shows one day at a time (today and the next six
+days are selectable), with one row per GPU grouped by workstation and time running
+horizontally. The workstation filter and the **Free only** switch are remembered per
+browser. Click a colored reservation bar to view its owner, GPU, times, and slot type.
 
 Regular bookings use fixed slots: 00:00–04:00, 04:00–08:00, then two-hour slots
-from 08:00 through midnight. In **Reserve a GPU**, select multiple adjacent or separate
-slots across dates for the same GPU. Selections persist when changing dates and clear
-when changing GPUs. The dialog previews the combined dynamic and standard usage.
-Submitting reserves every selected slot or none; a conflict or limit failure preserves
-the selection for correction. Each slot remains a separate reservation and can be
-cancelled individually.
+from 08:00 through midnight. Click free slots on the board to select multiple adjacent
+or separate slots across dates for the same GPU. Selections persist when changing dates;
+clicking a slot on another GPU starts a new selection. The selection bar shows the
+remaining standard, dynamic and overnight allowance. Submitting reserves every selected
+slot or none; a conflict or limit failure preserves the selection for correction. Each
+slot remains a separate reservation and can be cancelled individually. The dashboard
+lists your reservations from the past week; older records are kept for usage statistics
+and audit but no longer shown there.
 
 Administrators can change the following global limits
 in **Administration → Reservations → Booking limits**:
@@ -32,7 +35,8 @@ each occupied fixed slot counts as standard usage.
 Admins can reserve any active GPU without an assignment. An explicit, audited
 bypass can skip quota, slot-size, and booking-horizon restrictions. It consumes no
 user quota and requires a reason. It still cannot overlap another reservation,
-bypass a diagnostic safety window, or book in the past. The shared scheduling
+bypass a diagnostic safety window, or book a slot that has already ended. The slot
+in progress can still be booked. The shared scheduling
 timezone is also adjustable in Booking limits.
 
 ## Deleting users and workstations

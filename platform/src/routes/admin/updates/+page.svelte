@@ -53,7 +53,7 @@
 </script>
 
 <svelte:head><title>Updates</title></svelte:head>
-<div class="mx-auto grid max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
+<div class="grid w-full min-w-0 content-start gap-6">
   <PageHeader
     title="Updates"
     description="Check releases and update your platform and workstations."

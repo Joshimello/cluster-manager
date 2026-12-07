@@ -1,5 +1,4 @@
 import { allowLoginAttempt } from '$lib/server/security/login-rate-limit';
-import { authDestination } from '$lib/server/auth/destination';
 import { fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 
@@ -13,19 +12,14 @@ import type { Actions, PageServerLoad } from './$types';
 
 const dummyPasswordHash = hashPassword('this password is never accepted');
 
-export const load: PageServerLoad = ({ locals, url }) => {
+export const load: PageServerLoad = ({ locals }) => {
   if (locals.user) {
-    redirect(
-      303,
-      locals.user.mustChangePassword
-        ? `/change-password?next=${encodeURIComponent(authDestination(url.searchParams.get('next')))}`
-        : authDestination(url.searchParams.get('next'))
-    );
+    redirect(303, locals.user.mustChangePassword ? '/change-password' : '/dashboard');
   }
 };
 
 export const actions: Actions = {
-  default: async ({ cookies, request, url, getClientAddress }) => {
+  default: async ({ cookies, request, getClientAddress }) => {
     const formData = await request.formData();
     const username = normalizeUsername(String(formData.get('username') ?? ''));
     const password = String(formData.get('password') ?? '');
@@ -61,11 +55,6 @@ export const actions: Actions = {
     const { session, token } = await createSession(user.id);
     setSessionCookie(cookies, token, session.expiresAt);
 
-    redirect(
-      303,
-      user.mustChangePassword
-        ? `/change-password?next=${encodeURIComponent(authDestination(url.searchParams.get('next')))}`
-        : authDestination(url.searchParams.get('next'))
-    );
+    redirect(303, user.mustChangePassword ? '/change-password' : '/dashboard');
   }
 };

@@ -125,5 +125,7 @@
   }
   html {
     @apply font-sans;
+    /* Reserve the scrollbar track so pages do not shift width as their height changes. */
+    scrollbar-gutter: stable;
   }
 }

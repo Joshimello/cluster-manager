@@ -20,7 +20,7 @@
 
 <svelte:head><title>Stop requests · Administration</title></svelte:head>
 
-<main class="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
+<main class="grid w-full min-w-0 content-start gap-6">
   <PageHeader
     title="Stop requests"
     description="Review detected reservation conflicts and decide whether a specific captured process should be terminated."

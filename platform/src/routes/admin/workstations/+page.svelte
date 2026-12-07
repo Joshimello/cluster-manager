@@ -1,24 +1,27 @@
 <script lang="ts">
   import MonitorIcon from '@lucide/svelte/icons/monitor';
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import XIcon from '@lucide/svelte/icons/x';
+  import SearchIcon from '@lucide/svelte/icons/search';
   import { onMount } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
   import CoordinationBadge from '$lib/components/coordination-badge.svelte';
-  import DeleteConfirmation from '$lib/components/delete-confirmation.svelte';
   import CredentialDisplay from '$lib/components/credential-display.svelte';
   import FeedbackAlert from '$lib/components/feedback-alert.svelte';
   import PageHeader from '$lib/components/page-header.svelte';
   import StatusBadge from '$lib/components/status-badge.svelte';
-  import { Badge } from '$lib/components/ui/badge/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Card from '$lib/components/ui/card/index.js';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import * as Empty from '$lib/components/ui/empty/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
+  import { formatGigabytes, plural, relativeTime } from '$lib/format';
 
   let { data, form } = $props();
-  let createDialog = $state<HTMLDialogElement>();
+  let createOpen = $state(false);
+  let search = $state('');
+  let nowMs = $state(Date.now());
   const stateOrder = [
     'conflict',
     'unbooked-use',
@@ -28,6 +31,16 @@
     'unknown'
   ] as const;
   let allGpus = $derived(data.workstations.flatMap((workstation) => workstation.gpus));
+  let visible = $derived(
+    data.workstations.filter((workstation) =>
+      `${workstation.name} ${workstation.displayName} ${workstation.gpus.map((gpu) => gpu.model).join(' ')}`
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
+    )
+  );
+  let onlineCount = $derived(
+    data.workstations.filter((workstation) => workstation.connectionState === 'online').length
+  );
   let dateTime = $derived(
     new Intl.DateTimeFormat(undefined, {
       dateStyle: 'medium',
@@ -35,23 +48,17 @@
       timeZone: data.user.timeZone ?? 'UTC'
     })
   );
-  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-  const gigabytes = new Intl.NumberFormat(undefined, {
-    style: 'unit',
-    unit: 'gigabyte',
-    maximumFractionDigits: 1
-  });
-  const formatMemory = (value: number) => gigabytes.format(value / 1_000_000_000);
+  const percent = (used: number, total: number) =>
+    total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
 
   $effect(() => {
-    if (form?.action === 'create' && !form.success && createDialog && !createDialog.open) {
-      createDialog.showModal();
-    }
+    if (form?.action === 'create' && !form.success) createOpen = true;
   });
 
   onMount(() => {
     const timer = window.setInterval(() => {
-      if (!form?.enrollmentToken && !createDialog?.open && !document.querySelector('dialog[open]'))
+      nowMs = Date.now();
+      if (!form?.enrollmentToken && !createOpen && !document.querySelector('dialog[open]'))
         void invalidateAll();
     }, 10_000);
     return () => window.clearInterval(timer);
@@ -60,18 +67,18 @@
 
 <svelte:head><title>Workstations</title></svelte:head>
 
-<main class="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
-  <div class="flex flex-wrap items-start justify-between gap-4">
+<main class="grid w-full min-w-0 content-start gap-6">
+  <div class="flex flex-wrap items-end justify-between gap-4">
     <PageHeader
       title="Workstations"
-      description="See each machine and its GPUs, manage enrollment, and open detailed monitoring."
+      description="Machines under management, their GPUs, and current booking state."
     />
-    <Button onclick={() => createDialog?.showModal()}>
-      <PlusIcon data-icon="inline-start" />Create workstation
+    <Button onclick={() => (createOpen = true)}>
+      <PlusIcon data-icon="inline-start" />Add workstation
     </Button>
   </div>
 
-  {#if form?.message}
+  {#if form?.message && !(form.action === 'create' && !form.success)}
     <FeedbackAlert message={form.message} success={form.success} />
   {/if}
 
@@ -86,180 +93,209 @@
     />
   {/if}
 
-  <dialog
-    id="create-workstation-dialog"
-    bind:this={createDialog}
-    aria-labelledby="create-workstation-title"
-    class="bg-background text-foreground fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border p-6 shadow-xl backdrop:bg-black/50"
-  >
-    <div class="mb-5 flex items-start justify-between gap-4">
-      <div class="space-y-1">
-        <h2 id="create-workstation-title" class="text-xl font-semibold">Create workstation</h2>
-        <p class="text-muted-foreground text-sm">
+  <Dialog.Root bind:open={createOpen}>
+    <Dialog.Content class="sm:max-w-md">
+      <Dialog.Header>
+        <Dialog.Title>Add workstation</Dialog.Title>
+        <Dialog.Description>
           A one-time enrollment token will be generated and displayed once.
-        </p>
-      </div>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Close create workstation dialog"
-        onclick={() => createDialog?.close()}
-      >
-        <XIcon aria-hidden="true" />
-      </Button>
-    </div>
-    {#if form?.action === 'create' && !form.success && form.message}
-      <div class="mb-4"><FeedbackAlert message={form.message} /></div>
-    {/if}
-    <form class="grid gap-4" method="POST" action="?/create">
-      <div class="grid gap-2">
-        <Label for="workstation-name">Name</Label>
-        <Input
-          id="workstation-name"
-          name="name"
-          pattern={'[a-z][a-z0-9-]{1,31}'}
-          maxlength={32}
-          required
-          value={form?.action === 'create' ? (form.values?.name ?? '') : ''}
-        />
-      </div>
-      <div class="grid gap-2">
-        <Label for="workstation-display-name">Display name</Label>
-        <Input
-          id="workstation-display-name"
-          name="displayName"
-          maxlength={120}
-          required
-          value={form?.action === 'create' ? (form.values?.displayName ?? '') : ''}
-        />
-      </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="outline" onclick={() => createDialog?.close()}>Cancel</Button
-        >
-        <Button type="submit">Create workstation</Button>
-      </div>
-    </form>
-  </dialog>
+        </Dialog.Description>
+      </Dialog.Header>
+      {#if form?.action === 'create' && !form.success && form.message}
+        <FeedbackAlert message={form.message} />
+      {/if}
+      <form class="grid gap-4" method="POST" action="?/create">
+        <div class="grid gap-2">
+          <Label for="workstation-name">Name</Label>
+          <Input
+            id="workstation-name"
+            name="name"
+            pattern={'[a-z][a-z0-9-]{1,31}'}
+            maxlength={32}
+            placeholder="gpu-ws01"
+            required
+            value={form?.action === 'create' ? (form.values?.name ?? '') : ''}
+          />
+          <p class="text-muted-foreground text-xs">Lowercase letters, digits, and dashes.</p>
+        </div>
+        <div class="grid gap-2">
+          <Label for="workstation-display-name">Display name</Label>
+          <Input
+            id="workstation-display-name"
+            name="displayName"
+            maxlength={120}
+            required
+            value={form?.action === 'create' ? (form.values?.displayName ?? '') : ''}
+          />
+        </div>
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (createOpen = false)}
+            >Cancel</Button
+          >
+          <Button type="submit">Create workstation</Button>
+        </Dialog.Footer>
+      </form>
+    </Dialog.Content>
+  </Dialog.Root>
 
-  {#if allGpus.length > 0}
-    <section class="flex flex-wrap items-center gap-2" aria-label="GPU status across workstations">
-      <Badge variant="secondary"
-        >{allGpus.length} total {allGpus.length === 1 ? 'GPU' : 'GPUs'}</Badge
-      >
-      {#each stateOrder as state (state)}
-        {@const count = allGpus.filter((gpu) => gpu.coordinationState === state).length}
-        {#if count > 0}
-          <div class="flex items-center gap-1 rounded-full border px-2 py-1 text-xs">
-            <CoordinationBadge {state} />
-            <strong class="tabular-nums">{count}</strong>
-          </div>
-        {/if}
-      {/each}
-    </section>
-  {/if}
-
-  <section class="grid gap-4" aria-labelledby="managed-workstations-heading">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 id="managed-workstations-heading" class="text-lg font-semibold">
-          Managed workstations
-        </h2>
-        <p class="text-muted-foreground text-sm">Current connectivity and GPU status.</p>
-      </div>
-      <Badge variant="secondary">{data.workstations.length} total</Badge>
-    </div>
-
-    {#if data.workstations.length === 0}
-      <Card.Root class="border-dashed">
-        <Card.Content
-          class="text-muted-foreground flex flex-col items-center gap-3 py-12 text-center text-sm"
-        >
-          <MonitorIcon class="size-9" aria-hidden="true" />
-          <p>No workstations have been created.</p>
+  {#if data.workstations.length === 0}
+    <Empty.Root class="border">
+      <Empty.Header>
+        <Empty.Media variant="icon"><MonitorIcon /></Empty.Media>
+        <Empty.Title>No workstations yet</Empty.Title>
+        <Empty.Description>
+          Add a workstation to generate an enrollment token for its node service.
+        </Empty.Description>
+      </Empty.Header>
+      <Empty.Content>
+        <Button onclick={() => (createOpen = true)}>
+          <PlusIcon data-icon="inline-start" />Add workstation
+        </Button>
+      </Empty.Content>
+    </Empty.Root>
+  {:else}
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Card.Root size="sm">
+        <Card.Content class="grid gap-1">
+          <span class="text-muted-foreground text-xs">Workstations online</span>
+          <strong class="text-2xl font-semibold tabular-nums"
+            >{onlineCount}<span class="text-muted-foreground text-base font-normal">
+              / {data.workstations.length}</span
+            ></strong
+          >
         </Card.Content>
       </Card.Root>
-    {:else}
-      <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {#each data.workstations as workstation (workstation.id)}
-          <Card.Root class="h-full min-w-0">
-            <Card.Header class="gap-3">
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0 flex-1 basis-40 space-y-1">
-                  <Card.Title>
-                    <a
-                      class="break-words underline-offset-4 hover:underline"
-                      href={resolve('/admin/workstations/[id]', { id: workstation.id })}
-                      >{workstation.displayName}</a
-                    >
-                  </Card.Title>
-                  <Card.Description class="break-all">{workstation.name}</Card.Description>
+      <Card.Root size="sm">
+        <Card.Content class="grid gap-1">
+          <span class="text-muted-foreground text-xs">GPUs</span>
+          <strong class="text-2xl font-semibold tabular-nums">{allGpus.length}</strong>
+        </Card.Content>
+      </Card.Root>
+      <Card.Root size="sm" class="sm:col-span-2">
+        <Card.Content class="grid min-w-0 gap-2">
+          <span class="text-muted-foreground text-xs">GPU state</span>
+          <div class="flex flex-wrap gap-2">
+            {#each stateOrder as state (state)}
+              {@const count = allGpus.filter((gpu) => gpu.coordinationState === state).length}
+              {#if count > 0}
+                <span class="flex items-center gap-1 text-xs">
+                  <CoordinationBadge {state} /><strong class="tabular-nums">{count}</strong>
+                </span>
+              {/if}
+            {/each}
+            {#if allGpus.length === 0}<span class="text-muted-foreground text-sm">No GPUs</span
+              >{/if}
+          </div>
+        </Card.Content>
+      </Card.Root>
+    </div>
+
+    <div class="relative w-full sm:max-w-xs">
+      <SearchIcon
+        class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+        aria-hidden="true"
+      />
+      <Input
+        type="search"
+        class="pl-8"
+        aria-label="Search workstations"
+        placeholder="Search by name or GPU model"
+        bind:value={search}
+      />
+    </div>
+
+    {#if visible.length === 0}
+      <p class="text-muted-foreground py-8 text-center text-sm">
+        No workstations match “{search}”.
+      </p>
+    {/if}
+
+    <div class="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+      {#each visible as workstation (workstation.id)}
+        {@const href = resolve('/admin/workstations/[id]', { id: workstation.id })}
+        <a
+          {href}
+          class="group focus-visible:ring-ring/50 min-w-0 rounded-xl outline-none focus-visible:ring-3"
+          aria-label={`Open ${workstation.displayName}`}
+        >
+          <Card.Root
+            class="group-hover:border-foreground/20 h-full min-w-0 transition-colors group-hover:shadow-md"
+          >
+            <Card.Header>
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <Card.Title class="truncate">{workstation.displayName}</Card.Title>
+                  <Card.Description class="truncate font-mono text-xs"
+                    >{workstation.name}</Card.Description
+                  >
                 </div>
                 <StatusBadge status={workstation.connectionState} />
               </div>
-              <div class="flex flex-wrap gap-1.5">
-                <StatusBadge status={workstation.status} />
-                <StatusBadge status={workstation.enrolled ? 'enrolled' : 'not enrolled'} />
-                <Badge variant="outline"
-                  >{workstation.gpuCount} {workstation.gpuCount === 1 ? 'GPU' : 'GPUs'}</Badge
+              <div
+                class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+              >
+                {#if workstation.status !== 'active'}<StatusBadge
+                    status={workstation.status}
+                  />{/if}
+                {#if !workstation.enrolled}<StatusBadge status="not enrolled" />{/if}
+                <span>{plural(workstation.gpuCount, 'GPU')}</span>
+                <span aria-hidden="true">·</span>
+                <span>node {workstation.nodeVersion ?? 'unknown'}</span>
+                <span aria-hidden="true">·</span>
+                <span
+                  title={workstation.lastHeartbeatAt
+                    ? dateTime.format(workstation.lastHeartbeatAt)
+                    : undefined}
+                  >{workstation.lastHeartbeatAt
+                    ? `seen ${relativeTime(workstation.lastHeartbeatAt, nowMs)}`
+                    : 'never connected'}</span
                 >
               </div>
-              <p class="text-muted-foreground text-xs xl:min-h-8">
-                {workstation.lastHeartbeatAt
-                  ? `Last heartbeat ${dateTime.format(workstation.lastHeartbeatAt)}`
-                  : 'Not yet connected'}
-                · node {workstation.nodeVersion ?? 'unknown'}
-              </p>
             </Card.Header>
-
-            <Card.Content class="grow gap-2">
+            <Card.Content class="grid gap-2">
               {#if workstation.gpus.length === 0}
-                <div
-                  class="bg-muted/30 text-muted-foreground rounded-lg border border-dashed p-4 text-sm"
-                >
-                  No GPUs reported by this workstation.
-                </div>
+                <p class="text-muted-foreground text-sm">No GPUs reported.</p>
               {:else}
                 {#each workstation.gpus as gpu (gpu.id)}
-                  <div class="bg-muted/30 grid min-w-0 gap-2 rounded-lg border p-3">
-                    <div class="flex flex-wrap items-start justify-between gap-2">
-                      <div class="min-w-0 flex-1 basis-40">
-                        <div class="text-muted-foreground text-xs font-medium">GPU {gpu.index}</div>
-                        <div class="break-words text-sm font-semibold" title={gpu.model}>
-                          {gpu.model}
-                        </div>
-                      </div>
+                  {@const memory = percent(gpu.memoryUsedBytes, gpu.memoryTotalBytes)}
+                  <div class="grid min-w-0 gap-1.5 rounded-lg border px-3 py-2">
+                    <div class="flex min-w-0 items-center justify-between gap-2">
+                      <span class="min-w-0 truncate text-sm" title={gpu.model}
+                        ><span class="text-muted-foreground">GPU {gpu.index}</span>
+                        {gpu.model}</span
+                      >
                       <CoordinationBadge state={gpu.coordinationState} />
                     </div>
                     <div
-                      class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums"
+                      class="text-muted-foreground grid grid-cols-2 gap-3 text-[11px] tabular-nums"
                     >
-                      <span>{number.format(gpu.utilizationPercent)}% utilization</span>
-                      <span
-                        >{formatMemory(gpu.memoryUsedBytes)} / {formatMemory(gpu.memoryTotalBytes)} VRAM</span
-                      >
-                      <span
-                        >{gpu.processCount} {gpu.processCount === 1 ? 'process' : 'processes'}</span
-                      >
+                      <div class="grid gap-1">
+                        <span>{Math.round(gpu.utilizationPercent)}% util</span>
+                        <div class="bg-muted h-1 overflow-hidden rounded-full">
+                          <div
+                            class="bg-foreground/60 h-full"
+                            style={`width: ${Math.min(100, gpu.utilizationPercent)}%`}
+                          ></div>
+                        </div>
+                      </div>
+                      <div class="grid gap-1">
+                        <span
+                          >{formatGigabytes(gpu.memoryUsedBytes)} / {formatGigabytes(
+                            gpu.memoryTotalBytes
+                          )}</span
+                        >
+                        <div class="bg-muted h-1 overflow-hidden rounded-full">
+                          <div class="bg-foreground/60 h-full" style={`width: ${memory}%`}></div>
+                        </div>
+                      </div>
                     </div>
-                    {#if gpu.telemetryState !== 'online'}
-                      <div><StatusBadge status={gpu.telemetryState} /></div>
-                    {/if}
                   </div>
                 {/each}
               {/if}
             </Card.Content>
-            <Card.Footer>
-              <DeleteConfirmation
-                kind="workstation"
-                name={workstation.name}
-                targetId={workstation.id}
-                field="workstationId"
-                description="This removes the workstation from management, revokes its credentials and enrollment tokens, removes assignments, and cancels current and upcoming reservations. The node service, local accounts, processes, and files remain on the machine. History and the workstation name are retained."
-              />
-            </Card.Footer>
           </Card.Root>
-        {/each}
-      </div>
-    {/if}
-  </section>
+        </a>
+      {/each}
+    </div>
+  {/if}
 </main>

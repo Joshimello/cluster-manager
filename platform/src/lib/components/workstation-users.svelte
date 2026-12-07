@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import AccountConfirmation from './account-confirmation.svelte';
   import { Badge } from '$lib/components/ui/badge/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
@@ -102,8 +103,12 @@
         {#each visible as user (user.id)}<Table.Row>
             <Table.Cell class="bg-background sticky left-0 z-10 min-w-44 pl-4 align-top"
               ><div class="grid gap-1">
-                <strong>{user.displayName}</strong><span class="text-muted-foreground text-xs"
-                  >{user.username}</span
+                {#if user.deletedAt}<strong>{user.displayName}</strong
+                  >{:else}<!-- eslint-disable svelte/no-navigation-without-resolve --><a
+                    class="font-semibold underline-offset-4 hover:underline"
+                    href={`${resolve('/admin/users')}?user=${user.id}`}>{user.displayName}</a
+                  >{/if}<!-- eslint-enable svelte/no-navigation-without-resolve --><span
+                  class="text-muted-foreground text-xs">{user.username}</span
                 >
                 <div class="flex flex-wrap gap-1">
                   <Badge variant="outline"
