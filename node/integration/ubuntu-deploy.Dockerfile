@@ -2,7 +2,7 @@
 
 ARG RUNTIME_IMAGE=ubuntu:24.04
 
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd ./cmd

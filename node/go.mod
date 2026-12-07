@@ -1,7 +1,9 @@
 module github.com/Joshimello/cluster-manager/node
 
-go 1.24.0
+go 1.27.0
 
-require golang.org/x/term v0.35.0
+toolchain go1.27.4
 
-require golang.org/x/sys v0.36.0 // indirect
+require golang.org/x/term v0.48.0
+
+require golang.org/x/sys v0.50.0 // indirect
