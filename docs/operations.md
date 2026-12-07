@@ -88,8 +88,8 @@ mixed HTTP/HTTPS lists are rejected. Keep this list as small as possible; it rel
 form-submission origin checks only for the named origins and does not configure CORS.
 `PLATFORM_VERSION` selects the image tag from
 `ghcr.io/joshimello/cluster-manager-platform`; use a release tag for reproducible
-deployments or `latest` for the newest stable release. The image supports Linux
-`amd64` and `arm64` and is built by GitHub Actions rather than on the management host.
+deployments or `latest` for the newest stable release. The image is built for
+Linux `amd64` by GitHub Actions rather than on the management host.
 PostgreSQL is not published to the
 host. Its data lives in the `postgres-data` named volume. The app port binds to
 loopback by default; change `PLATFORM_BIND_ADDRESS` only when the reverse proxy runs on
