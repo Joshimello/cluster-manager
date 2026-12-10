@@ -123,8 +123,24 @@ export async function recordUserUsage(
   const storageDateById = new Map(
     storageDates.map((entry) => [entry.userId, entry.storageObservedAt])
   );
-  const rows = [...new Set([...currentById.keys(), ...deltas.keys(), ...storageById.keys()])].map(
-    (userId) => {
+  const candidateIds = [
+    ...new Set([...currentById.keys(), ...deltas.keys(), ...storageById.keys()])
+  ];
+  // The previous snapshot can name users whose rows were removed since; skip them so one
+  // missing user cannot fail every later heartbeat on the foreign key.
+  const existingIds = new Set(
+    candidateIds.length
+      ? (
+          await transaction
+            .select({ id: users.id })
+            .from(users)
+            .where(inArray(users.id, candidateIds))
+        ).map((row) => row.id)
+      : []
+  );
+  const rows = candidateIds
+    .filter((userId) => existingIds.has(userId))
+    .map((userId) => {
       const delta = deltas.get(userId) ?? {
         loginMilliseconds: 0,
         gpuMilliseconds: 0,
@@ -152,8 +168,7 @@ export async function recordUserUsage(
         lastGpuAt: activity?.gpuUuids.length ? report.observedAt : null,
         ...storageValues
       };
-    }
-  );
+    });
   if (rows.length)
     await transaction
       .insert(workstationUserUsage)

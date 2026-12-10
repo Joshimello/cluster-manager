@@ -37,7 +37,7 @@ describe.skipIf(!runDatabaseTests)('fixed-slot reservations database integration
           timeZone: 'UTC'
         })
         .returning();
-      actors.push(actor);
+      actors.push({ ...actor, localAccount: false });
     }
     const [admin, user] = actors;
     const [workstation] = await database

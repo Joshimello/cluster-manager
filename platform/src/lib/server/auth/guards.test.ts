@@ -16,6 +16,7 @@ const normalUser: AuthUser = {
   posixUid: 20000,
   posixGid: 20000,
   mustChangePassword: false,
+  localAccount: false,
   timeZone: 'UTC'
 };
 

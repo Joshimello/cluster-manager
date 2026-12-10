@@ -152,6 +152,7 @@ export async function importAccount(
   if (!isWorkstationId(input.workstationId))
     throw new AccountManagementError('Invalid workstation.');
   const temporaryPassword = generateTemporaryPassword();
+  // Imported people become local accounts: the password signs in to the platform and SSH.
   const hashes = await hashPasswordPair(temporaryPassword);
   return db.transaction(async (tx) => {
     await lockAccounts(tx);

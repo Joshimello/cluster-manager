@@ -147,7 +147,7 @@ Leave the following host state intact so users retain their existing access:
   policy for the managed group.
 
 After retirement, users keep the last password applied to this workstation, but later
-platform password changes will no longer synchronize there. The platform will show the
+SSH password changes will no longer synchronize there. The platform will show the
 node as stale/offline; GPU telemetry and stop-request execution also cease. The disabled
 workstation record, reservations, and audit history remain available for operations and
 historical review. Responsibility for future account and SSH administration on the
@@ -175,7 +175,7 @@ For an active assignment, the node:
 Users manage their own SSH keys using the workstation's existing OpenSSH key-file
 configuration (normally `~/.ssh/authorized_keys`). The platform does not upload,
 replace, synchronize, or remove individual keys. Importing an account and changing
-its platform password preserve these files and their permissions. Removing an account
+its SSH password preserve these files and their permissions. Removing an account
 with permanent home deletion also removes any keys stored inside that home.
 
 Existing installations need an updated node binary; changing the platform alone does
@@ -183,9 +183,9 @@ not update workstation SSH policy. On reconciliation, the updated node replaces 
 old password-only policy after disabling revoked accounts, validates sshd configuration,
 and reloads SSH without terminating existing sessions.
 
-The platform password and SSH password are the same input, but plaintext is never
-stored or sent to the node. The platform keeps an Argon2id verifier for web login and a
-separately salted Linux-compatible verifier for every assigned node.
+Users sign in to the platform with IGVI and set a separate SSH password there. Its
+plaintext is never stored or sent to the node; the platform keeps only a salted
+Linux-compatible verifier for every assigned node.
 
 An existing unowned username, UID, group name, or GID is never adopted or renumbered.
 The node reports a collision before modifying ownership, credentials, groups, files,
@@ -195,7 +195,7 @@ Development accounts with host-assigned IDs are not migrated.
 
 Revocation locks the Linux password and expires the account, blocking new password
 and public-key logins while preserving the account, home directory, and files.
-Restoring access applies the current platform password and clears this revocation
+Restoring access applies the current SSH password and clears this revocation
 expiry. Account removal also disables
 both login methods before checking for running work. Existing processes and SSH
 sessions are not terminated. If desired state is

@@ -61,7 +61,7 @@
                   action="?/importAccount"
                   username={a.username}
                   label="Import account"
-                  description="Transfer full management of this existing Linux account, including deletion rights. Its numeric identity and home files will be preserved. A new platform user receives a temporary password; an existing matching user keeps their platform password."
+                  description="Transfer full management of this existing Linux account, including deletion rights. Its numeric identity and home files will be preserved. A new platform user becomes a local account with a temporary password for platform sign-in and SSH. An existing matching user keeps their password."
                   fields={{ username: a.username, fingerprint: a.fingerprint }}
                   targets={[
                     `${a.username} · UID/GID ${a.uid}:${a.gid}`,

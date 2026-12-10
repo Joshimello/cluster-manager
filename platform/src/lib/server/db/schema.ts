@@ -125,8 +125,15 @@ export const users = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     posixUid: integer('posix_uid').notNull(),
     posixGid: integer('posix_gid').notNull(),
-    passwordHash: text('password_hash').notNull(),
+    // Argon2 hash for password sign-in. Only local accounts (no oidc_subject) have one; IGVI
+    // accounts sign in through IGVI.
+    passwordHash: text('password_hash'),
+    // SSH password for workstation login, synchronized to nodes as a crypt hash.
     linuxPasswordHash: text('linux_password_hash'),
+    // Stable IGVI subject; set on first sign-in.
+    oidcSubject: varchar('oidc_subject', { length: 255 }),
+    // IGVI username at the last sign-in, shown to administrators.
+    oidcUsername: varchar('oidc_username', { length: 150 }),
     mustChangePassword: boolean('must_change_password').notNull().default(true),
     timeZone: varchar('time_zone', { length: 64 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -134,6 +141,9 @@ export const users = pgTable(
   },
   (table) => [
     uniqueIndex('users_username_unique').on(table.username),
+    uniqueIndex('users_oidc_subject_unique')
+      .on(table.oidcSubject)
+      .where(sql`${table.deletedAt} is null`),
     uniqueIndex('users_posix_uid_unique').on(table.posixUid),
     uniqueIndex('users_posix_gid_unique').on(table.posixGid),
     check(
@@ -141,6 +151,24 @@ export const users = pgTable(
       sql`${table.posixUid} between 20000 and 59999 and ${table.posixGid} between 20000 and 59999`
     ),
     check('users_posix_uid_gid_match', sql`${table.posixUid} = ${table.posixGid}`)
+  ]
+);
+
+// IGVI identities that signed in without a linked account and are choosing a username.
+export const pendingSignIns = pgTable(
+  'pending_sign_ins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+    oidcSubject: varchar('oidc_subject', { length: 255 }).notNull(),
+    oidcUsername: varchar('oidc_username', { length: 150 }).notNull(),
+    displayName: varchar('display_name', { length: 120 }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex('pending_sign_ins_token_hash_unique').on(table.tokenHash),
+    index('pending_sign_ins_expires_at_index').on(table.expiresAt)
   ]
 );
 

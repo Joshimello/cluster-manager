@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 
 import { hashLinuxPassword } from './linux-password';
 
+// IGVI accounts only have an SSH password. Local accounts (created in the platform or imported
+// from a workstation) use one password for both platform sign-in and SSH.
 export const minimumPasswordLength = 8;
 export const maximumPasswordLength = 128;
 
@@ -26,28 +28,20 @@ export function validatePassword(password: string): string | null {
   return null;
 }
 
-export async function hashPassword(password: string): Promise<string> {
+/** Hashes an SSH password into the crypt format synchronized to workstations. */
+export function hashSshPassword(password: string): { linuxPasswordHash: string } {
   const validationError = validatePassword(password);
-
-  if (validationError) {
-    throw new Error(validationError);
-  }
-
-  return hash(password, argon2Options);
+  if (validationError) throw new Error(validationError);
+  return { linuxPasswordHash: hashLinuxPassword(password) };
 }
 
+/** Hashes a local account's password for both platform sign-in and SSH. */
 export async function hashPasswordPair(password: string): Promise<{
   passwordHash: string;
   linuxPasswordHash: string;
 }> {
-  const validationError = validatePassword(password);
-  if (validationError) throw new Error(validationError);
-
-  const [passwordHash, linuxPasswordHash] = await Promise.all([
-    hash(password, argon2Options),
-    Promise.resolve(hashLinuxPassword(password))
-  ]);
-  return { passwordHash, linuxPasswordHash };
+  const { linuxPasswordHash } = hashSshPassword(password);
+  return { passwordHash: await hash(password, argon2Options), linuxPasswordHash };
 }
 
 export async function verifyPassword(passwordHash: string, password: string): Promise<boolean> {

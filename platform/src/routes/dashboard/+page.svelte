@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
   import { enhance } from '$app/forms';
   import type { SubmitFunction } from '@sveltejs/kit';
@@ -461,7 +462,12 @@
         <h2 id="workstation-access-heading" class="text-xl font-semibold tracking-tight">
           Workstation access
         </h2>
-        <p class="text-muted-foreground text-sm">Your assigned Linux workstations.</p>
+        <p class="text-muted-foreground text-sm">
+          Your assigned Linux workstations. Log in with your SSH password, which you can change in <a
+            class="underline underline-offset-4"
+            href={resolve('/settings')}>account settings</a
+          >.
+        </p>
       </div>
       <div class="grid gap-4 md:grid-cols-2">
         {#each data.assignments as assignment (assignment.workstationId)}

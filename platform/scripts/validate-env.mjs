@@ -1,4 +1,11 @@
-const required = ['DATABASE_URL', 'ORIGIN', 'PLATFORM_VERSION'];
+const required = [
+  'DATABASE_URL',
+  'ORIGIN',
+  'PLATFORM_VERSION',
+  'OIDC_ISSUER',
+  'OIDC_CLIENT_ID',
+  'OIDC_CLIENT_SECRET'
+];
 for (const name of required) {
   if (!process.env[name]?.trim()) throw new Error(`${name} is required`);
 }
@@ -15,6 +22,11 @@ if (origin.protocol !== 'https:' && !(allowHttp && origin.protocol === 'http:'))
 }
 if (origin.pathname !== '/' || origin.search || origin.hash) {
   throw new Error('ORIGIN must contain only scheme, host, and optional port');
+}
+
+const issuer = new URL(process.env.OIDC_ISSUER);
+if (issuer.protocol !== 'https:' && !(allowHttp && issuer.protocol === 'http:')) {
+  throw new Error('OIDC_ISSUER must use HTTPS unless ALLOW_HTTP=true');
 }
 
 const csrfTrustedOrigins = [];
@@ -56,6 +68,7 @@ console.log(
     event: 'environment.validated',
     platformVersion: process.env.PLATFORM_VERSION,
     origin: origin.origin,
+    oidcIssuer: issuer.href,
     csrfTrustedOrigins: [...new Set(csrfTrustedOrigins)],
     allowHttp,
     telemetryRetentionHours: Number(retention)

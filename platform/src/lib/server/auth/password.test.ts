@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { isLinuxPasswordHash } from './linux-password';
 import {
   generateTemporaryPassword,
-  hashPassword,
+  hashPasswordPair,
+  hashSshPassword,
   maximumPasswordLength,
   minimumPasswordLength,
   validatePassword,
@@ -10,13 +12,21 @@ import {
 } from './password';
 
 describe('passwords', () => {
-  it('hashes with Argon2id and verifies the correct password', async () => {
+  it('hashes into the crypt format synchronized to workstations', () => {
+    const { linuxPasswordHash } = hashSshPassword('correct horse battery staple');
+    expect(isLinuxPasswordHash(linuxPasswordHash)).toBe(true);
+    expect(() => hashSshPassword('short')).toThrow('at least');
+  });
+
+  it('hashes local account passwords for sign-in (Argon2id) and SSH', async () => {
     const password = 'correct horse battery staple';
-    const passwordHash = await hashPassword(password);
+    const { passwordHash, linuxPasswordHash } = await hashPasswordPair(password);
 
     expect(passwordHash).toMatch(/^\$argon2id\$/);
+    expect(isLinuxPasswordHash(linuxPasswordHash)).toBe(true);
     await expect(verifyPassword(passwordHash, password)).resolves.toBe(true);
     await expect(verifyPassword(passwordHash, 'incorrect password')).resolves.toBe(false);
+    await expect(verifyPassword('not a hash', password)).resolves.toBe(false);
   });
 
   it('enforces password length boundaries', () => {

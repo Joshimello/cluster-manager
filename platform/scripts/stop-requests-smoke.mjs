@@ -1,44 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
-import { parse } from 'devalue';
 import postgres from 'postgres';
 
-const baseUrl = process.env.BASE_URL ?? 'http://localhost:5173';
+import { actionResult, adminIgviSubject, registerUser, signInAdmin } from './lib/smoke-session.mjs';
+
 const databaseUrl = process.env.DATABASE_URL;
-const adminUsername = process.env.ADMIN_USERNAME;
-const adminPassword = process.env.ADMIN_PASSWORD;
-if (!databaseUrl || !adminUsername || !adminPassword) {
-  throw new Error('DATABASE_URL, ADMIN_USERNAME, and ADMIN_PASSWORD are required');
-}
-
-class BrowserSession {
-  cookie = '';
-
-  async request(path, init = {}) {
-    const headers = new Headers(init.headers);
-    if (this.cookie) headers.set('cookie', this.cookie);
-    const response = await fetch(new URL(path, baseUrl), { ...init, headers, redirect: 'manual' });
-    for (const value of response.headers.getSetCookie()) {
-      this.cookie = value.includes('Max-Age=0') ? '' : value.split(';', 1)[0];
-    }
-    return response;
-  }
-
-  async form(path, values) {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: baseUrl },
-      body: new URLSearchParams(values)
-    });
-  }
-}
-
-async function actionResult(response) {
-  const payload = await response.json();
-  if (payload.type === 'redirect') return { redirect: payload.location, status: payload.status };
-  return { ...parse(payload.data), status: payload.status };
-}
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
 async function waitUntil(description, check, timeout = 25_000) {
   const deadline = Date.now() + timeout;
@@ -51,36 +19,12 @@ async function waitUntil(description, check, timeout = 25_000) {
 }
 
 async function createAndLoginUser(admin, username, workstationId) {
-  const created = await actionResult(
-    await admin.form('/admin/users?/create', {
-      username,
-      displayName: `Stop request ${username}`,
-      role: 'user'
-    })
-  );
-  assert.equal(created.success, true);
+  const { userId, user } = await registerUser(sql, username, `Stop request ${username}`);
   const assigned = await actionResult(
-    await admin.form('/admin/users?/assignWorkstation', {
-      userId: created.createdUserId,
-      workstationId
-    })
+    await admin.form('/admin/users?/assignWorkstation', { userId, workstationId })
   );
   assert.equal(assigned.success, true);
-  const user = new BrowserSession();
-  let result = await actionResult(
-    await user.form('/login', { username, password: created.temporaryPassword })
-  );
-  assert.equal(result.redirect, '/change-password');
-  const password = `Intervention-${username}!`;
-  result = await actionResult(
-    await user.form('/change-password', {
-      currentPassword: created.temporaryPassword,
-      newPassword: password,
-      confirmation: password
-    })
-  );
-  assert.equal(result.redirect, '/dashboard');
-  return { id: created.createdUserId, user };
+  return { id: userId, user };
 }
 
 const sql = postgres(databaseUrl, { max: 3 });
@@ -88,11 +32,8 @@ const userIds = [];
 const reservationIds = [];
 let fakeWorkstationId;
 try {
-  const admin = new BrowserSession();
-  let result = await actionResult(
-    await admin.form('/login', { username: adminUsername, password: adminPassword })
-  );
-  assert.equal(result.redirect, '/dashboard');
+  const admin = await signInAdmin();
+  let result;
 
   const target = await waitUntil('ws01 reservation-conflict simulation', async () => {
     const [row] = await sql`
@@ -194,7 +135,7 @@ try {
       target_uid, target_process_start_ticks, expires_at
     ) values (
       ${mismatchRequest.id}, ${target.workstation_id},
-      (select id from users where username = ${adminUsername}), ${target.gpu_uuid},
+      (select id from users where oidc_subject = ${adminIgviSubject} and deleted_at is null), ${target.gpu_uuid},
       ${target.pid}, ${target.uid}, ${Number(target.process_start_ticks) + 1}, now() + interval '60 seconds'
     ) returning id
   `;
@@ -285,7 +226,7 @@ try {
       target_uid, target_process_start_ticks, expires_at
     ) values (
       ${fakeRequest.id}, ${fakeWorkstation.id},
-      (select id from users where username = ${adminUsername}), 'GPU-stop-api',
+      (select id from users where oidc_subject = ${adminIgviSubject} and deleted_at is null), 'GPU-stop-api',
       4242, 1002, 12345, now() + interval '60 seconds'
     ) returning id
   `;
@@ -330,7 +271,7 @@ try {
       target_uid, target_process_start_ticks, expires_at
     ) values (
       ${expiredRequest.id}, ${fakeWorkstation.id},
-      (select id from users where username = ${adminUsername}), 'GPU-stop-api',
+      (select id from users where oidc_subject = ${adminIgviSubject} and deleted_at is null), 'GPU-stop-api',
       4343, 1002, 54321, now() - interval '1 second'
     ) returning id
   `;

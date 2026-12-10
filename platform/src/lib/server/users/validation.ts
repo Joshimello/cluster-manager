@@ -15,6 +15,61 @@ export function validateUsername(username: string): string | null {
   return null;
 }
 
+// Common system and distribution accounts that must never be claimed through self-service.
+const reservedUsernames = new Set([
+  'adm',
+  'admin',
+  'administrator',
+  'backup',
+  'bin',
+  'daemon',
+  'docker',
+  'games',
+  'gnats',
+  'irc',
+  'list',
+  'lp',
+  'lxd',
+  'mail',
+  'man',
+  'messagebus',
+  'news',
+  'nobody',
+  'nogroup',
+  'nvidia',
+  'operator',
+  'polkitd',
+  'postgres',
+  'proxy',
+  'root',
+  'sshd',
+  'sudo',
+  'sync',
+  'sys',
+  'syslog',
+  'systemd',
+  'tcpdump',
+  'tss',
+  'ubuntu',
+  'debian',
+  'uucp',
+  'uuidd',
+  'www-data'
+]);
+
+/** Validates a username chosen by the user, rejecting reserved system names. */
+export function validateChosenUsername(username: string): string | null {
+  const error = validateUsername(username);
+  if (error) return error;
+  if (
+    reservedUsernames.has(username) ||
+    username.startsWith('systemd-') ||
+    username.startsWith('_')
+  )
+    return 'That username is reserved. Choose another.';
+  return null;
+}
+
 export function normalizeDisplayName(displayName: string): string {
   return displayName.trim().replace(/\s+/g, ' ');
 }

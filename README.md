@@ -68,15 +68,15 @@ docker compose up -d --wait
 The Compose file pulls the prebuilt multi-architecture platform image from GitHub
 Container Registry and starts it with PostgreSQL. Configure the documented HTTPS
 reverse proxy, or set `ALLOW_HTTP=true` and bind specifically to a trusted private
-overlay address. Then create the initial administrator:
+overlay address. Sign-in uses IGVI (OpenID Connect); set the `OIDC_*` values in `.env`
+first and see [IGVI sign-in](docs/igvi-sign-in.md). Sign in with IGVI, choose your
+username and SSH password, then make that account the administrator:
 
 ```bash
-docker compose exec platform \
-  npm run admin:bootstrap -- --username admin --display-name "Lab Administrator"
+docker compose exec platform npm run admin:grant -- --username <your username>
 ```
 
-The command prints a one-time temporary password. Sign in and replace it when
-prompted. For source-mounted development with simulated workstations, use the
+For source-mounted development with simulated workstations, use the
 [development guide](docs/development.md).
 
 To install a real Debian or Ubuntu node from the latest verified release:

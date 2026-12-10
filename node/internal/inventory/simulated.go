@@ -74,7 +74,7 @@ func (s *Simulated) Collect(_ context.Context, version string) (protocol.Heartbe
 	s.mu.Unlock()
 	storageUsers := []protocol.UserStorage{}
 	if len(managed) > 0 {
-		sessions = nil
+		sessions = []protocol.Session{}
 		for _, identity := range managed {
 			bytes := uint64(5+identity.uid%4) * 1024 * 1024 * 1024
 			storageUsers = append(storageUsers, protocol.UserStorage{Username: identity.username, UID: identity.uid, ObservedAt: time.Now().UTC(), Bytes: &bytes, Status: "measured"})

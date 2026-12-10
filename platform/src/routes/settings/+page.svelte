@@ -43,21 +43,15 @@
         <span class="text-muted-foreground text-sm">POSIX UID:GID</span>
         <strong class="font-mono">{data.user.posixUid}:{data.user.posixGid}</strong>
       </div>
-      <form method="POST" action="?/displayName" class="grid gap-2 sm:col-span-2">
-        <Label for="display-name">Display name</Label>
-        <Input
-          id="display-name"
-          name="displayName"
-          required
-          maxlength={120}
-          value={form?.action === 'displayName' ? form.displayName : data.user.displayName}
-        />
-        {#if form?.action === 'displayName'}<FeedbackAlert
-            message={form.message}
-            success={form.success}
-          />{/if}
-        <Button type="submit" class="w-fit">Save display name</Button>
-      </form>
+      <div class="grid gap-1 sm:col-span-2">
+        <span class="text-muted-foreground text-sm">Display name</span>
+        <strong>{data.user.displayName}</strong>
+        <span class="text-muted-foreground text-xs"
+          >{data.user.localAccount
+            ? 'Set by an administrator.'
+            : 'Updated from your IGVI profile when you sign in.'}</span
+        >
+      </div>
     </Card.Content>
   </Card.Root>
 
@@ -100,14 +94,18 @@
 
   <Card.Root size="sm">
     <Card.Header>
-      <Card.Title>Password</Card.Title>
+      <Card.Title>{data.user.localAccount ? 'Password' : 'SSH password'}</Card.Title>
       <Card.Description
-        >Your platform and workstation password remain synchronized.</Card.Description
+        >{data.user.localAccount
+          ? 'Signs you in to this site and to your assigned GPU workstations over SSH.'
+          : 'Used to SSH into your assigned GPU workstations. You sign in to this site with IGVI.'}</Card.Description
       >
     </Card.Header>
     <Card.Footer>
       <Button href={resolve('/change-password')} variant="outline">
-        <KeyRoundIcon data-icon="inline-start" />Change password
+        <KeyRoundIcon data-icon="inline-start" />Change {data.user.localAccount
+          ? 'password'
+          : 'SSH password'}
       </Button>
     </Card.Footer>
   </Card.Root>

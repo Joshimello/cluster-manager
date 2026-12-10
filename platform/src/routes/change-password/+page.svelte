@@ -9,36 +9,49 @@
   import { Label } from '$lib/components/ui/label/index.js';
 
   let { data, form } = $props();
+
+  // Local accounts use one password for platform sign-in and SSH; IGVI accounts only for SSH.
+  const local = $derived(data.user.localAccount);
+  const noun = $derived(local ? 'password' : 'SSH password');
+  const requiresCurrent = $derived(local && !data.user.mustChangePassword);
 </script>
 
-<svelte:head><title>Change password</title></svelte:head>
+<svelte:head><title>{local ? 'Password' : 'SSH password'}</title></svelte:head>
 
 <main class="mx-auto flex min-h-[calc(100vh-3.5rem)] w-full max-w-md items-center px-4 py-12">
   <Card.Root class="w-full">
     <Card.Header>
       <Card.Description>Signed in as {data.user.username}</Card.Description>
       <Card.Title class="text-2xl"
-        >{data.user.mustChangePassword ? 'Choose a new password' : 'Change password'}</Card.Title
+        >{data.user.mustChangePassword ? `Choose your ${noun}` : `Change ${noun}`}</Card.Title
       >
       <Card.Description>
-        {data.user.mustChangePassword
-          ? 'Your temporary password must be replaced before you can continue.'
-          : 'Changing your password closes your other active sessions.'}
+        {#if local}
+          {data.user.mustChangePassword
+            ? 'Replace your temporary password before you continue. You will use it to sign in here and to SSH into GPU workstations.'
+            : 'This password signs you in here and to GPU workstations over SSH. Your assigned workstations update automatically.'}
+        {:else}
+          {data.user.mustChangePassword
+            ? 'Set the password you will use to SSH into GPU workstations before you continue.'
+            : 'This is the password for SSH into GPU workstations. Your assigned workstations update automatically.'}
+        {/if}
       </Card.Description>
     </Card.Header>
     <Card.Content class="gap-4">
       {#if form?.message}<FeedbackAlert message={form.message} />{/if}
       <form class="grid gap-4" method="POST">
-        <div class="grid gap-2">
-          <Label for="current-password">Current password</Label>
-          <Input
-            id="current-password"
-            name="currentPassword"
-            type="password"
-            autocomplete="current-password"
-            required
-          />
-        </div>
+        {#if requiresCurrent}
+          <div class="grid gap-2">
+            <Label for="current-password">Current password</Label>
+            <Input
+              id="current-password"
+              name="currentPassword"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+        {/if}
         <div class="grid gap-2">
           <Label for="new-password">New password</Label>
           <Input
@@ -64,7 +77,7 @@
           />
         </div>
         <Button class="w-full" type="submit"
-          ><KeyRoundIcon data-icon="inline-start" />Save new password</Button
+          ><KeyRoundIcon data-icon="inline-start" />Save {noun}</Button
         >
       </form>
     </Card.Content>

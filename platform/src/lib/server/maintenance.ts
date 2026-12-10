@@ -25,8 +25,9 @@ export async function runMaintenance(now = new Date(), database = getDatabase())
   const cutoff = new Date(now.getTime() - retentionHours * 60 * 60_000);
   const nowTimestamp = now.toISOString();
   const cutoffTimestamp = cutoff.toISOString();
-  const [sessionsResult, gpuObservationsResult, workstationObservationsResult] = await Promise.all([
-    database.execute(sql`
+  const [sessionsResult, , gpuObservationsResult, workstationObservationsResult] =
+    await Promise.all([
+      database.execute(sql`
       with expired as (
         select id from sessions
         where expires_at <= ${nowTimestamp}::timestamptz
@@ -35,7 +36,10 @@ export async function runMaintenance(now = new Date(), database = getDatabase())
       )
       delete from sessions where id in (select id from expired)
     `),
-    database.execute(sql`
+      database.execute(sql`
+      delete from pending_sign_ins where expires_at <= ${nowTimestamp}::timestamptz
+    `),
+      database.execute(sql`
       with expired as (
         select id from gpu_observations
         where observed_at < ${cutoffTimestamp}::timestamptz
@@ -44,7 +48,7 @@ export async function runMaintenance(now = new Date(), database = getDatabase())
       )
       delete from gpu_observations where id in (select id from expired)
     `),
-    database.execute(sql`
+      database.execute(sql`
       with expired as (
         select id from workstation_observations
         where observed_at < ${cutoffTimestamp}::timestamptz
@@ -53,7 +57,7 @@ export async function runMaintenance(now = new Date(), database = getDatabase())
       )
       delete from workstation_observations where id in (select id from expired)
     `)
-  ]);
+    ]);
   structuredLog('info', 'maintenance.completed', {
     expiredSessions: sessionsResult.count,
     expiredGpuTelemetry: gpuObservationsResult.count,

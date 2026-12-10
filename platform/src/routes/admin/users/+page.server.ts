@@ -25,17 +25,17 @@ import { isWorkstationId } from '$lib/server/nodes/credentials';
 import { deriveConnectionState } from '$lib/server/nodes/heartbeat';
 import { loadWorkstationGpus } from '$lib/server/nodes/gpu-monitoring';
 import {
+  allocatePosixIdentity,
+  PosixIdentityPoolExhaustedError
+} from '$lib/server/users/posix-identity';
+import {
   isUserId,
   normalizeDisplayName,
   normalizeUsername,
   parseUserRole,
-  validateDisplayName,
-  validateUsername
+  validateChosenUsername,
+  validateDisplayName
 } from '$lib/server/users/validation';
-import {
-  allocatePosixIdentity,
-  PosixIdentityPoolExhaustedError
-} from '$lib/server/users/posix-identity';
 
 import type { Actions, PageServerLoad } from './$types';
 
@@ -44,11 +44,10 @@ function formString(formData: FormData, name: string): string {
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  let current = error;
-  for (let depth = 0; depth < 3; depth += 1) {
-    if (typeof current !== 'object' || current === null) return false;
-    if ('code' in current && current.code === '23505') return true;
-    current = 'cause' in current ? current.cause : null;
+  let current: unknown = error;
+  for (let depth = 0; current && depth < 4; depth += 1) {
+    if ((current as { code?: unknown }).code === '23505') return true;
+    current = (current as { cause?: unknown }).cause;
   }
   return false;
 }
@@ -72,6 +71,8 @@ export const load: PageServerLoad = async ({ locals }) => {
         posixUid: users.posixUid,
         posixGid: users.posixGid,
         mustChangePassword: users.mustChangePassword,
+        oidcUsername: users.oidcUsername,
+        igviLinked: sql<boolean>`${users.oidcSubject} is not null`,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt
       })
@@ -176,6 +177,75 @@ export const load: PageServerLoad = async ({ locals }) => {
 };
 
 export const actions: Actions = {
+  // Local accounts are for people without an IGVI account. They sign in with a password, which
+  // is also their SSH password, and must replace the temporary one at their first sign-in.
+  create: async ({ locals, request }) => {
+    const actor = requireAdmin(locals);
+    const formData = await request.formData();
+    const username = normalizeUsername(formString(formData, 'username'));
+    const displayName = normalizeDisplayName(formString(formData, 'displayName'));
+    const role = parseUserRole(formString(formData, 'role'));
+    const validationError = validateChosenUsername(username) ?? validateDisplayName(displayName);
+
+    if (validationError || !role) {
+      return fail(400, {
+        action: 'create',
+        message: validationError ?? 'Choose a valid role.',
+        values: { username, displayName, role: role ?? 'user' }
+      });
+    }
+
+    const temporaryPassword = generateTemporaryPassword();
+    const { passwordHash, linuxPasswordHash } = await hashPasswordPair(temporaryPassword);
+
+    try {
+      const created = await getDatabase().transaction(async (transaction) => {
+        await lockUserAdministration(transaction);
+        const posixIdentity = await allocatePosixIdentity((query) => transaction.execute(query));
+        const [user] = await transaction
+          .insert(users)
+          .values({
+            username,
+            displayName,
+            role,
+            posixUid: posixIdentity.uid,
+            posixGid: posixIdentity.gid,
+            passwordHash,
+            linuxPasswordHash,
+            mustChangePassword: true
+          })
+          .returning({ id: users.id, username: users.username });
+
+        await recordAudit((query) => transaction.execute(query), {
+          actorUserId: actor.id,
+          action: 'user.created',
+          targetType: 'user',
+          targetId: user.id,
+          metadata: { username, role }
+        });
+        return user;
+      });
+
+      return {
+        action: 'create',
+        success: true,
+        message: `Created ${created.username}.`,
+        createdUserId: created.id,
+        credentialUsername: created.username,
+        temporaryPassword
+      };
+    } catch (error) {
+      const values = { username, displayName, role };
+      if (error instanceof PosixIdentityPoolExhaustedError) {
+        return fail(503, { action: 'create', message: error.message, values });
+      }
+      if (isUniqueViolation(error)) {
+        return fail(409, { action: 'create', message: 'That username is already in use.', values });
+      }
+      throw error;
+    }
+  },
+
   retryAccount: async ({ locals, request }) => {
     const actor = requireAdmin(locals);
     const data = await request.formData();
@@ -211,80 +281,6 @@ export const actions: Actions = {
       success: true,
       message: `Deleted ${outcome.name}. Workstation login access will be revoked when nodes next synchronize.`
     };
-  },
-
-  create: async ({ locals, request }) => {
-    const actor = requireAdmin(locals);
-    const formData = await request.formData();
-    const username = normalizeUsername(formString(formData, 'username'));
-    const displayName = normalizeDisplayName(formString(formData, 'displayName'));
-    const role = parseUserRole(formString(formData, 'role'));
-    const validationError = validateUsername(username) ?? validateDisplayName(displayName);
-
-    if (validationError || !role) {
-      return fail(400, {
-        action: 'create',
-        message: validationError ?? 'Choose a valid role.',
-        values: { username, displayName, role: role ?? 'user' }
-      });
-    }
-
-    const temporaryPassword = generateTemporaryPassword();
-    const { passwordHash, linuxPasswordHash } = await hashPasswordPair(temporaryPassword);
-
-    try {
-      const [createdUser] = await getDatabase().transaction(async (transaction) => {
-        const posixIdentity = await allocatePosixIdentity((query) => transaction.execute(query));
-        const created = await transaction
-          .insert(users)
-          .values({
-            username,
-            displayName,
-            role,
-            posixUid: posixIdentity.uid,
-            posixGid: posixIdentity.gid,
-            passwordHash,
-            linuxPasswordHash
-          })
-          .returning({ id: users.id, username: users.username });
-
-        await recordAudit((query) => transaction.execute(query), {
-          actorUserId: actor.id,
-          action: 'user.created',
-          targetType: 'user',
-          targetId: created[0].id,
-          metadata: { username, role }
-        });
-
-        return created;
-      });
-
-      return {
-        action: 'create',
-        success: true,
-        message: `Created ${createdUser.username}.`,
-        createdUserId: createdUser.id,
-        credentialUsername: createdUser.username,
-        temporaryPassword
-      };
-    } catch (error) {
-      if (error instanceof PosixIdentityPoolExhaustedError) {
-        return fail(503, {
-          action: 'create',
-          message: error.message,
-          values: { username, displayName, role }
-        });
-      }
-      if (isUniqueViolation(error)) {
-        return fail(409, {
-          action: 'create',
-          message: 'That username is already in use.',
-          values: { username, displayName, role }
-        });
-      }
-
-      throw error;
-    }
   },
 
   edit: async ({ locals, request }) => {
@@ -459,12 +455,13 @@ export const actions: Actions = {
     if (userId === actor.id) {
       return fail(400, {
         action: 'resetPassword',
-        message: 'Change your own password from the account menu.'
+        message: 'Change your own password from your account settings.'
       });
     }
 
     const temporaryPassword = generateTemporaryPassword();
-    const { passwordHash, linuxPasswordHash } = await hashPasswordPair(temporaryPassword);
+    // Hashed up front: Argon2 is slow and should not run inside the row lock.
+    const localHashes = await hashPasswordPair(temporaryPassword);
     const outcome = await getDatabase().transaction(async (transaction) => {
       const [target] = await transaction
         .select()
@@ -477,10 +474,19 @@ export const actions: Actions = {
         return { error: 'User was not found.' } as const;
       }
 
+      // A local account's password signs in to the platform too, so existing sessions end.
+      const local = target.oidcSubject === null;
       await transaction
         .update(users)
-        .set({ passwordHash, linuxPasswordHash, mustChangePassword: true, updatedAt: new Date() })
+        .set({
+          ...(local
+            ? localHashes
+            : { linuxPasswordHash: localHashes.linuxPasswordHash, passwordHash: null }),
+          mustChangePassword: true,
+          updatedAt: new Date()
+        })
         .where(eq(users.id, target.id));
+      if (local) await transaction.delete(sessions).where(eq(sessions.userId, target.id));
       await transaction
         .update(workstationAssignments)
         .set({
@@ -496,7 +502,6 @@ export const actions: Actions = {
             eq(workstationAssignments.status, 'active')
           )
         );
-      await transaction.delete(sessions).where(eq(sessions.userId, target.id));
       await recordAudit((query) => transaction.execute(query), {
         actorUserId: actor.id,
         action: 'user.credentials_reset',
@@ -505,7 +510,7 @@ export const actions: Actions = {
         metadata: { username: target.username }
       });
 
-      return { username: target.username } as const;
+      return { username: target.username, local } as const;
     });
 
     if ('error' in outcome) {
@@ -515,7 +520,9 @@ export const actions: Actions = {
     return {
       action: 'resetPassword',
       success: true,
-      message: `Reset credentials for ${outcome.username}. Existing sessions were closed.`,
+      message: outcome.local
+        ? `Reset the password for ${outcome.username} and signed them out. They sign in with the temporary password and must choose a new one.`
+        : `Reset the SSH password for ${outcome.username}. They must choose a new one at their next sign-in.`,
       credentialUsername: outcome.username,
       temporaryPassword
     };

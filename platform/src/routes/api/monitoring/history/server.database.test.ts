@@ -65,6 +65,7 @@ describe.skipIf(!runDatabaseTests)('monitoring history endpoint authorization', 
         posixUid: identity.posix_id as number,
         posixGid: identity.posix_id as number,
         mustChangePassword: false,
+        localAccount: false,
         timeZone: 'UTC'
       };
       const assigned = await GET(

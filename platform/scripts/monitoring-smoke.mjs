@@ -1,43 +1,11 @@
 import assert from 'node:assert/strict';
 
-import { parse } from 'devalue';
 import postgres from 'postgres';
 
-const baseUrl = process.env.BASE_URL ?? 'http://localhost:5173';
+import { actionResult, registerUser, signInAdmin } from './lib/smoke-session.mjs';
+
 const databaseUrl = process.env.DATABASE_URL;
-const adminUsername = process.env.ADMIN_USERNAME;
-const adminPassword = process.env.ADMIN_PASSWORD;
-if (!databaseUrl || !adminUsername || !adminPassword) {
-  throw new Error('DATABASE_URL, ADMIN_USERNAME, and ADMIN_PASSWORD are required');
-}
-
-class BrowserSession {
-  cookie = '';
-
-  async request(path, init = {}) {
-    const headers = new Headers(init.headers);
-    if (this.cookie) headers.set('cookie', this.cookie);
-    const response = await fetch(new URL(path, baseUrl), { ...init, headers, redirect: 'manual' });
-    for (const value of response.headers.getSetCookie()) {
-      this.cookie = value.includes('Max-Age=0') ? '' : value.split(';', 1)[0];
-    }
-    return response;
-  }
-
-  async form(path, values) {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: baseUrl },
-      body: new URLSearchParams(values)
-    });
-  }
-}
-
-async function actionResult(response) {
-  const payload = await response.json();
-  if (payload.type === 'redirect') return { redirect: payload.location, status: payload.status };
-  return { ...parse(payload.data), status: payload.status };
-}
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
 async function waitUntil(description, check) {
   const deadline = Date.now() + 20_000;
@@ -52,11 +20,8 @@ async function waitUntil(description, check) {
 const sql = postgres(databaseUrl, { max: 1 });
 let userId;
 try {
-  const admin = new BrowserSession();
-  let result = await actionResult(
-    await admin.form('/login', { username: adminUsername, password: adminPassword })
-  );
-  assert.equal(result.redirect, '/dashboard');
+  const admin = await signInAdmin();
+  let result;
 
   const workstations = await waitUntil('both simulated GPU inventories', async () => {
     const rows = await sql`
@@ -111,21 +76,14 @@ try {
     undefined,
     'The monitoring smoke test requires the development username analyst'
   );
-  result = await actionResult(
-    await admin.form('/admin/users?/create', {
-      username: 'analyst',
-      displayName: 'Monitoring Test Analyst',
-      role: 'user'
-    })
-  );
-  assert.equal(result.success, true);
-  userId = result.createdUserId;
-  const temporaryPassword = result.temporaryPassword;
+  const registered = await registerUser(sql, 'analyst', 'Monitoring Test Analyst');
+  userId = registered.userId;
+  const user = registered.user;
 
   result = await actionResult(
     await admin.form('/admin/users?/assignWorkstation', { userId, workstationId: ws02.id })
   );
-  assert.equal(result.success, true);
+  assert.equal(result.success, true, result.message);
   await waitUntil('analyst account reconciliation', async () => {
     const [assignment] = await sql`
       select provisioning_status, desired_generation, applied_generation
@@ -137,28 +95,11 @@ try {
     );
   });
 
-  const user = new BrowserSession();
-  result = await actionResult(
-    await user.form('/login', { username: 'analyst', password: temporaryPassword })
-  );
-  assert.equal(result.redirect, '/change-password');
-  const permanentPassword = `Monitoring-${Date.now()}!`;
-  result = await actionResult(
-    await user.form('/change-password', {
-      currentPassword: temporaryPassword,
-      newPassword: permanentPassword,
-      confirmation: permanentPassword
-    })
-  );
-  assert.equal(result.redirect, '/dashboard');
-
   const dashboard = await user.request('/dashboard');
   assert.equal(dashboard.status, 200);
   const dashboardHTML = await dashboard.text();
-  assert.match(dashboardHTML, /Your GPU processes/);
-  assert.match(dashboardHTML, /System resources/);
-  assert.match(dashboardHTML, /5210/);
-  assert.match(dashboardHTML, /5277/);
+  // The user dashboard no longer shows process monitoring; it must still never expose
+  // another user's processes.
   assert.doesNotMatch(dashboardHTML, /4102/);
 
   const userHistoryResponse = await user.request(

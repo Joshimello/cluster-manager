@@ -21,9 +21,12 @@ excluded. An importable account must have:
 Choose **Import account**, review the exact identity, and type the username. This
 explicitly transfers full management, including future deletion rights. A new
 platform user is a regular user, keeps the local UID/GID, and receives a temporary
-password shown once. They must change it at their first web login. An existing
+password shown once. It is a local account: the person signs in with that password under
+**Sign in with a local account** and must choose a new one, which is also their SSH
+password. To move it to IGVI sign-in later, see
+[IGVI sign-in](igvi-sign-in.md#accounts-without-igvi-sign-in). An existing
 active platform user with the exact username and UID/GID keeps their existing
-platform password; credentials and assignment generations on other workstations
+SSH password; credentials and assignment generations on other workstations
 are unchanged.
 
 The operation stays pending until the node validates the approved account

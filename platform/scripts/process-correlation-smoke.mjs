@@ -1,76 +1,19 @@
 import assert from 'node:assert/strict';
 
-import { parse } from 'devalue';
 import postgres from 'postgres';
 
-const baseUrl = process.env.BASE_URL ?? 'http://localhost:5173';
+import { actionResult, BrowserSession, registerUser, signInAdmin } from './lib/smoke-session.mjs';
+
 const databaseUrl = process.env.DATABASE_URL;
-const adminUsername = process.env.ADMIN_USERNAME;
-const adminPassword = process.env.ADMIN_PASSWORD;
-if (!databaseUrl || !adminUsername || !adminPassword) {
-  throw new Error('DATABASE_URL, ADMIN_USERNAME, and ADMIN_PASSWORD are required');
-}
-
-class BrowserSession {
-  cookie = '';
-
-  async request(path, init = {}) {
-    const headers = new Headers(init.headers);
-    if (this.cookie) headers.set('cookie', this.cookie);
-    const response = await fetch(new URL(path, baseUrl), { ...init, headers, redirect: 'manual' });
-    for (const value of response.headers.getSetCookie()) {
-      this.cookie = value.includes('Max-Age=0') ? '' : value.split(';', 1)[0];
-    }
-    return response;
-  }
-
-  async form(path, values) {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: baseUrl },
-      body: new URLSearchParams(values)
-    });
-  }
-}
-
-async function actionResult(response) {
-  const payload = await response.json();
-  if (payload.type === 'redirect') return { redirect: payload.location, status: payload.status };
-  return { ...parse(payload.data), status: payload.status };
-}
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
 async function createAndLoginUser(admin, username, workstationId) {
-  const created = await actionResult(
-    await admin.form('/admin/users?/create', {
-      username,
-      displayName: `Correlation ${username}`,
-      role: 'user'
-    })
-  );
-  assert.equal(created.success, true);
+  const { userId, user } = await registerUser(sql, username, `Correlation ${username}`);
   const assigned = await actionResult(
-    await admin.form('/admin/users?/assignWorkstation', {
-      userId: created.createdUserId,
-      workstationId
-    })
+    await admin.form('/admin/users?/assignWorkstation', { userId, workstationId })
   );
   assert.equal(assigned.success, true);
-
-  const user = new BrowserSession();
-  let result = await actionResult(
-    await user.form('/login', { username, password: created.temporaryPassword })
-  );
-  assert.equal(result.redirect, '/change-password');
-  const password = `Correlation-${username}!`;
-  result = await actionResult(
-    await user.form('/change-password', {
-      currentPassword: created.temporaryPassword,
-      newPassword: password,
-      confirmation: password
-    })
-  );
-  assert.equal(result.redirect, '/dashboard');
-  return { userId: created.createdUserId, user };
+  return { userId: userId, user };
 }
 
 const sql = postgres(databaseUrl, { max: 2 });
@@ -82,11 +25,7 @@ try {
   assert.equal(response.status, 303);
   assert.match(response.headers.get('location') ?? '', /^\/login/);
 
-  const admin = new BrowserSession();
-  let result = await actionResult(
-    await admin.form('/login', { username: adminUsername, password: adminPassword })
-  );
-  assert.equal(result.redirect, '/dashboard');
+  const admin = await signInAdmin();
 
   const [target] = await sql`
     select w.id as workstation_id, g.id as gpu_id

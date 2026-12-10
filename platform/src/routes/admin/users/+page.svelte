@@ -36,6 +36,8 @@
 
   let { data, form } = $props();
   let createOpen = $state(false);
+  // HTML patterns use the regex v flag, where '-' must be escaped inside a class.
+  const usernamePattern = '[a-z][a-z0-9_\\-]{2,31}';
   let search = $state('');
   let selectedUserId = $derived(page.url.searchParams.get('user'));
   let selectedUser = $derived(data.users.find((user) => user.id === selectedUserId) ?? null);
@@ -55,7 +57,7 @@
   }
   let filteredUsers = $derived(
     data.users.filter((user) =>
-      `${user.username} ${user.displayName} ${user.role} ${user.status}`
+      `${user.username} ${user.displayName} ${user.role} ${user.status} ${user.oidcUsername ?? ''}`
         .toLowerCase()
         .includes(search.trim().toLowerCase())
     )
@@ -112,21 +114,21 @@
   <div class="flex flex-wrap items-start justify-between gap-4">
     <PageHeader
       title="Users"
-      description="Create platform accounts, control access, and reset credentials."
+      description="People create their own account by signing in with IGVI. Create local accounts for people without one."
     />
-    <Button onclick={() => (createOpen = true)}>
-      <PlusIcon data-icon="inline-start" />Create user
+    <Button variant="outline" onclick={() => (createOpen = true)}>
+      <PlusIcon data-icon="inline-start" />Create local account
     </Button>
   </div>
 
-  {#if form?.message}
+  {#if form?.message && !(form.action === 'create' && !form.success)}
     <FeedbackAlert message={form.message} success={form.success} />
   {/if}
 
-  {#if form?.temporaryPassword}
+  {#if form?.action === 'create' && form.temporaryPassword}
     <CredentialDisplay
-      title="Copy this temporary credential now"
-      description="It is shown only in this response. The user must change it at first login."
+      title="Copy this temporary password now"
+      description="It is shown only in this response. The user signs in with it under “Sign in with a local account” and must choose a new password, which is also their SSH password."
       entries={[
         { label: 'Username', value: form.credentialUsername },
         { label: 'Temporary password', value: form.temporaryPassword }
@@ -137,9 +139,10 @@
   <Dialog.Root bind:open={createOpen}>
     <Dialog.Content class="sm:max-w-md">
       <Dialog.Header>
-        <Dialog.Title>Create user</Dialog.Title>
+        <Dialog.Title>Create local account</Dialog.Title>
         <Dialog.Description>
-          A secure temporary password will be generated and displayed once.
+          For people without an IGVI account. They sign in with a password instead of IGVI. A
+          temporary password is generated and shown once.
         </Dialog.Description>
       </Dialog.Header>
       {#if form?.action === 'create' && !form.success && form.message}
@@ -151,7 +154,7 @@
           <Input
             id="create-username"
             name="username"
-            pattern={'[a-z][a-z0-9_-]{2,31}'}
+            pattern={usernamePattern}
             maxlength={32}
             autocapitalize="none"
             required
@@ -182,9 +185,14 @@
             </Select.Content>
           </Select.Root>
         </div>
-        <div class="flex justify-end gap-2 pt-2"></div>
-      </form></Dialog.Content
-    >
+        <Dialog.Footer>
+          <Button variant="outline" type="button" onclick={() => (createOpen = false)}
+            >Cancel</Button
+          >
+          <Button type="submit">Create account</Button>
+        </Dialog.Footer>
+      </form>
+    </Dialog.Content>
   </Dialog.Root>
 
   <Card.Root>
@@ -301,7 +309,10 @@
                   <Badge variant="outline" class="capitalize">{user.role}</Badge>
                   <StatusBadge status={user.status} />
                   {#if user.mustChangePassword}
-                    <Badge variant="secondary">Password change required</Badge>
+                    <Badge variant="secondary">Password reset pending</Badge>
+                  {/if}
+                  {#if !user.igviLinked}
+                    <Badge variant="outline" class="border-dashed">Local account</Badge>
                   {/if}
                 </div>
               </Table.Cell>
@@ -388,7 +399,7 @@
               <Badge variant="outline" class="capitalize">{user.role}</Badge>
               <StatusBadge status={user.status} />
               {#if user.mustChangePassword}
-                <Badge variant="secondary">Password change required</Badge>
+                <Badge variant="secondary">Password reset pending</Badge>
               {/if}
             </span>
             <span class="text-xs"
@@ -403,11 +414,18 @@
           {/if}
           {#if form?.temporaryPassword && form.action === 'resetPassword'}
             <CredentialDisplay
-              title="Copy this temporary credential now"
-              description="It is shown only in this response. The user must change it at first login."
+              title={user.igviLinked
+                ? 'Copy this temporary SSH password now'
+                : 'Copy this temporary password now'}
+              description={user.igviLinked
+                ? 'It is shown only in this response. It works for SSH right away; the user must choose a new one at their next sign-in.'
+                : 'It is shown only in this response. It works for platform sign-in and SSH right away; the user must choose a new one at their next sign-in.'}
               entries={[
                 { label: 'Username', value: form.credentialUsername },
-                { label: 'Temporary password', value: form.temporaryPassword }
+                {
+                  label: user.igviLinked ? 'Temporary SSH password' : 'Temporary password',
+                  value: form.temporaryPassword
+                }
               ]}
             />
           {/if}
@@ -469,9 +487,21 @@
             />
             <form method="POST" use:enhance action="?/resetPassword">
               <input type="hidden" name="userId" value={user.id} />
-              <Button variant="outline" type="submit">Reset password</Button>
+              <Button variant="outline" type="submit"
+                >{user.igviLinked ? 'Reset SSH password' : 'Reset password'}</Button
+              >
             </form>
           </div>
+
+          <p class="text-muted-foreground text-sm">
+            {#if user.igviLinked}
+              Signs in as IGVI user <span class="text-foreground font-medium"
+                >{user.oidcUsername ?? 'unknown'}</span
+              >.
+            {:else}
+              Local account: signs in with a password, which is also their SSH password.
+            {/if}
+          </p>
 
           <div class="bg-muted/40 grid gap-4 rounded-lg border p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">

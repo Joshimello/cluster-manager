@@ -40,15 +40,17 @@ Serve, set `DEV_PLATFORM_ALLOWED_HOST` in `.env` to that proxy's exact hostname 
 recreate the `platform` service. The value is added only to Vite's development host
 allow-list; do not use a wildcard.
 
-Create the first administrator after the stack becomes healthy:
+Create the first administrator after the stack becomes healthy. Open
+<http://localhost:5173>, choose **Sign in with IGVI**, and enter `admin` on the mock
+sign-in page (optionally with claims such as `{"name": "Lab Administrator"}`). Choose
+the username `admin` and an SSH password, then grant it administrator access:
 
 ```bash
 docker compose -f docker-compose.dev.yml exec platform \
-  npm run admin:bootstrap -- --username admin --display-name "Lab Administrator"
+  npm run admin:grant -- --username admin
 ```
 
-The command works only when no users exist and prints a generated temporary password
-once. Sign in and replace it when prompted.
+Any other mock subject signs in as a new regular user.
 
 Source changes under `platform/` are mounted into the development container and are
 picked up by Vite. PostgreSQL data and container-installed npm dependencies use named
@@ -90,23 +92,21 @@ NVIDIA acceptance environment and should never run on a developer laptop by acci
 
 ## Workflow smoke tests
 
-The smoke tests require the running development stack and an administrator account:
+The smoke tests require the running development stack and an administrator whose IGVI
+subject is `admin` (set `ADMIN_IGVI_SUBJECT` to use another). They sign in through
+the mock identity provider:
 
 ```bash
 docker compose -f docker-compose.dev.yml exec \
-  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD='your-admin-password' \
   platform npm run test:assignments-smoke
 
 docker compose -f docker-compose.dev.yml exec \
-  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD='your-admin-password' \
   platform npm run test:monitoring-smoke
 
 docker compose -f docker-compose.dev.yml exec \
-  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD='your-admin-password' \
   platform npm run test:reservations-smoke
 
 docker compose -f docker-compose.dev.yml exec \
-  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD='your-admin-password' \
   platform npm run test:process-correlation-smoke
 ```
 
@@ -116,7 +116,6 @@ The stop-request test uses a deterministic conflict scenario:
 NODE_WS01_SIMULATION_SCENARIO=reservation-conflict \
   docker compose -f docker-compose.dev.yml up -d --force-recreate node-ws01
 docker compose -f docker-compose.dev.yml exec \
-  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD='your-admin-password' \
   platform npm run test:stop-requests-smoke
 NODE_WS01_SIMULATION_SCENARIO=normal \
   docker compose -f docker-compose.dev.yml up -d --force-recreate node-ws01
@@ -128,15 +127,11 @@ Node enrollment and credential isolation can be checked with:
 docker compose -f docker-compose.dev.yml exec platform npm run test:node-smoke
 ```
 
-The authentication smoke test is intended for a disposable, freshly bootstrapped
-database because it changes the administrator password and creates a user:
+The sign-in smoke test covers IGVI registration, returning sign-ins, disabled accounts,
+SSH password resets, and local accounts with password sign-in:
 
 ```bash
-BASE_URL=http://localhost:5173 \
-ADMIN_USERNAME=admin \
-ADMIN_TEMPORARY_PASSWORD='the-bootstrap-password' \
-ADMIN_NEW_PASSWORD='a-new-test-password-of-at-least-8-characters' \
-npm --prefix platform run test:auth-smoke
+docker compose -f docker-compose.dev.yml exec platform npm run test:auth-smoke
 ```
 
 ## Simulation scenarios

@@ -3,10 +3,14 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { recordAudit } from '$lib/server/audit';
 import { requireUser } from '$lib/server/auth/guards';
-import { hashPasswordPair, validatePassword, verifyPassword } from '$lib/server/auth/password';
-import { createSession, setSessionCookie } from '$lib/server/auth/session';
+import {
+  hashPasswordPair,
+  hashSshPassword,
+  validatePassword,
+  verifyPassword
+} from '$lib/server/auth/password';
 import { getDatabase } from '$lib/server/db';
-import { sessions, users, workstationAssignments } from '$lib/server/db/schema';
+import { users, workstationAssignments } from '$lib/server/db/schema';
 
 import type { Actions, PageServerLoad } from './$types';
 
@@ -17,10 +21,12 @@ export const load: PageServerLoad = ({ locals }) => {
 };
 
 export const actions: Actions = {
-  default: async ({ cookies, locals, request }) => {
+  // IGVI accounts change only their SSH password; signing in through IGVI already proves who
+  // they are, so no current password is needed. Local accounts use one password for sign-in
+  // and SSH, so they must confirm the current one (unless replacing a temporary password).
+  default: async ({ locals, request }) => {
     const user = requireUser(locals);
     const formData = await request.formData();
-    const currentPassword = String(formData.get('currentPassword') ?? '');
     const newPassword = String(formData.get('newPassword') ?? '');
     const confirmation = String(formData.get('confirmation') ?? '');
     const validationError = validatePassword(newPassword);
@@ -34,37 +40,34 @@ export const actions: Actions = {
     }
 
     const database = getDatabase();
-    const [freshUser] = await database
-      .select({ passwordHash: users.passwordHash, status: users.status })
-      .from(users)
-      .where(eq(users.id, user.id))
-      .limit(1);
-
-    if (!freshUser || freshUser.status !== 'active') {
-      return fail(403, { message: 'This account is no longer active.' });
+    let hashes: { linuxPasswordHash: string; passwordHash?: string };
+    if (user.localAccount) {
+      if (!user.mustChangePassword) {
+        const [current] = await database
+          .select({ passwordHash: users.passwordHash })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .limit(1);
+        const currentPassword = String(formData.get('currentPassword') ?? '');
+        if (
+          !current?.passwordHash ||
+          !(await verifyPassword(current.passwordHash, currentPassword))
+        ) {
+          return fail(400, { message: 'The current password is incorrect.' });
+        }
+      }
+      hashes = await hashPasswordPair(newPassword);
+    } else {
+      hashes = hashSshPassword(newPassword);
     }
 
-    if (!(await verifyPassword(freshUser.passwordHash, currentPassword))) {
-      return fail(400, { message: 'Current password is incorrect.' });
-    }
-
-    if (await verifyPassword(freshUser.passwordHash, newPassword)) {
-      return fail(400, { message: 'New password must be different from the current password.' });
-    }
-
-    const { passwordHash: newPasswordHash, linuxPasswordHash } =
-      await hashPasswordPair(newPassword);
-
-    await database.transaction(async (transaction) => {
-      await transaction
+    const updated = await database.transaction(async (transaction) => {
+      const [freshUser] = await transaction
         .update(users)
-        .set({
-          passwordHash: newPasswordHash,
-          linuxPasswordHash,
-          mustChangePassword: false,
-          updatedAt: new Date()
-        })
-        .where(eq(users.id, user.id));
+        .set({ ...hashes, mustChangePassword: false, updatedAt: new Date() })
+        .where(and(eq(users.id, user.id), eq(users.status, 'active')))
+        .returning({ id: users.id });
+      if (!freshUser) return false;
       await transaction
         .update(workstationAssignments)
         .set({
@@ -80,7 +83,6 @@ export const actions: Actions = {
             eq(workstationAssignments.status, 'active')
           )
         );
-      await transaction.delete(sessions).where(eq(sessions.userId, user.id));
       await recordAudit((query) => transaction.execute(query), {
         actorUserId: user.id,
         action: 'user.password_changed',
@@ -88,10 +90,10 @@ export const actions: Actions = {
         targetId: user.id,
         metadata: { username: user.username }
       });
+      return true;
     });
 
-    const { session, token } = await createSession(user.id);
-    setSessionCookie(cookies, token, session.expiresAt);
+    if (!updated) return fail(403, { message: 'This account is no longer active.' });
     redirect(303, '/dashboard');
   }
 };

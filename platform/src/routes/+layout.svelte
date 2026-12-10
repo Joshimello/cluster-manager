@@ -55,7 +55,7 @@
       class="focus-visible:ring-ring flex items-center gap-2 rounded-md font-semibold tracking-tight outline-none focus-visible:ring-2"
       aria-label={data.user
         ? data.user.mustChangePassword
-          ? 'Change password'
+          ? 'Set password'
           : 'Dashboard'
         : 'Log in'}
       href={resolve(

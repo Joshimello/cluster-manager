@@ -4,10 +4,18 @@ import { describe, expect, it } from 'vitest';
 const requiredEnvironment = {
   DATABASE_URL: 'postgres://example.invalid/database',
   PLATFORM_VERSION: 'test',
-  TELEMETRY_RETENTION_HOURS: '24'
+  TELEMETRY_RETENTION_HOURS: '24',
+  OIDC_ISSUER: 'https://auth.example/application/o/cluster-manager/',
+  OIDC_CLIENT_ID: 'cluster-manager',
+  OIDC_CLIENT_SECRET: 'secret'
 };
 
-function validate(origin: string, allowHttp?: string, csrfTrustedOrigins?: string) {
+function validate(
+  origin: string,
+  allowHttp?: string,
+  csrfTrustedOrigins?: string,
+  overrides: Record<string, string> = {}
+) {
   return spawnSync(process.execPath, ['scripts/validate-env.mjs'], {
     cwd: process.cwd(),
     encoding: 'utf8',
@@ -16,12 +24,24 @@ function validate(origin: string, allowHttp?: string, csrfTrustedOrigins?: strin
       ...requiredEnvironment,
       ORIGIN: origin,
       ...(allowHttp === undefined ? { ALLOW_HTTP: '' } : { ALLOW_HTTP: allowHttp }),
-      CSRF_TRUSTED_ORIGINS: csrfTrustedOrigins ?? ''
+      CSRF_TRUSTED_ORIGINS: csrfTrustedOrigins ?? '',
+      ...overrides
     }
   });
 }
 
 describe('production environment validation', () => {
+  it('requires IGVI sign-in settings and an HTTPS issuer', () => {
+    expect(
+      validate('https://manager.example', undefined, undefined, { OIDC_CLIENT_SECRET: '' }).stderr
+    ).toContain('OIDC_CLIENT_SECRET is required');
+    expect(
+      validate('https://manager.example', undefined, undefined, {
+        OIDC_ISSUER: 'http://auth.example/application/o/cluster-manager/'
+      }).stderr
+    ).toContain('OIDC_ISSUER must use HTTPS unless ALLOW_HTTP=true');
+  });
+
   it('accepts HTTPS without an override', () => {
     expect(validate('https://manager.example').status).toBe(0);
   });

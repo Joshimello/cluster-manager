@@ -17,6 +17,8 @@ export type AuthUser = Readonly<{
   posixUid: number;
   posixGid: number;
   mustChangePassword: boolean;
+  /** Created in the platform rather than through IGVI; signs in with a password. */
+  localAccount: boolean;
   timeZone: string | null;
 }>;
 
@@ -85,6 +87,7 @@ export async function validateSessionToken(token: string): Promise<SessionValida
       posixGid: users.posixGid,
       status: users.status,
       mustChangePassword: users.mustChangePassword,
+      oidcSubject: users.oidcSubject,
       timeZone: users.timeZone
     })
     .from(sessions)
@@ -114,6 +117,7 @@ export async function validateSessionToken(token: string): Promise<SessionValida
       posixUid: result.posixUid,
       posixGid: result.posixGid,
       mustChangePassword: result.mustChangePassword,
+      localAccount: result.oidcSubject === null,
       timeZone: result.timeZone
     }
   };

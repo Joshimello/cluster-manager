@@ -113,14 +113,13 @@ authenticated encryption and access control; use HTTPS for ordinary LAN, institu
 or internet-facing deployments. `ALLOW_HTTP` accepts only `true` or `false` and
 defaults to `false`.
 
-Bootstrap the first administrator once:
+Sign-in requires the `OIDC_*` settings; see [IGVI sign-in](igvi-sign-in.md). Sign in
+with IGVI, choose a username and SSH password, then grant that account administrator
+access once:
 
 ```bash
-docker compose exec platform npm run admin:bootstrap -- \
-  --username admin --display-name "Lab Administrator"
+docker compose exec platform npm run admin:grant -- --username <your username>
 ```
-
-Copy the generated password immediately, sign in, and replace it when prompted.
 
 ## POSIX identity and shared-storage planning
 
@@ -241,15 +240,13 @@ scripts/rehearse-production.sh
 
 ## Credential recovery
 
-If every administrator password is lost, choose an existing trusted user and run:
+If no administrator can sign in, choose an existing trusted user and run:
 
 ```bash
-docker compose exec platform npm run admin:recover -- --username trusted-user
+docker compose exec platform npm run admin:grant -- --username trusted-user
 ```
 
-This enables/promotes that account, revokes its web sessions, clears its Linux password
-verifier, records an audit event, and prints a one-time temporary password. Log in and
-change it immediately; that final step regenerates the matching Linux verifier.
+This enables and promotes that account and records an audit event.
 
 For a lost node credential, open **Administration → Workstations**, select **Rotate /
 enroll**, copy the one-time token, remove the node's stale credential file, place the
