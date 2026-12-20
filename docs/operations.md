@@ -345,13 +345,15 @@ excluded. Lifetime aggregates persist after raw telemetry is cleaned up. Offline
 live metrics are shown as unknown, not zero, and booking percentages exclude unobserved
 intervals rather than treating offline bookings as idle.
 
-Updated nodes include session UIDs and asynchronously scan only provenance-owned local
-homes about every five minutes. Each `du` scan is bounded to five seconds, with a
-30-second batch budget and rotation across large user lists. It reports allocated
-blocks, does not follow symlinks, and excludes other filesystems. This is a storage
-snapshot, not cumulative writes or storage outside the managed home. Invalid local
-identity, failed scans, and missing reports appear as unavailable; measurements older
-than 15 minutes are marked stale. No files or account settings are changed.
+Updated nodes include session UIDs and scan only provenance-owned local homes in the
+background, one home at a time at idle I/O and lowest CPU priority. A new pass starts
+five minutes after the previous one finishes, and each home may take up to ten minutes,
+so homes with millions of files still get measured. It reports allocated blocks, does
+not follow symlinks, and excludes other filesystems; if files vanish mid-scan, the total
+of everything else is kept. This is a storage snapshot, not cumulative writes or storage
+outside the managed home. A failed scan keeps showing the last measured size with its
+date and the failure; invalid local identity and missing reports appear as unavailable.
+Measurements older than an hour are marked stale. No files or account settings are changed.
 
 Older nodes still provide session and GPU observations. They cannot supply home storage
 until their node binary is updated. A legacy session without a UID is attributed only

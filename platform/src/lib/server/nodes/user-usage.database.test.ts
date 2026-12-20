@@ -37,7 +37,11 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
         const { POST } = await import('../../../routes/api/node/v1/heartbeat/+server');
         const heartbeat = async (
           offset: number,
-          options: { bootId?: string; storage?: boolean } = {}
+          options: {
+            bootId?: string;
+            storage?: boolean;
+            aliceStorage?: { bytes: number | null; status: string };
+          } = {}
         ) => {
           const observedAt = new Date(base + offset);
           const gpu = (uuid: string, index: number) => ({
@@ -68,24 +72,33 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
                 bootId: options.bootId ?? 'boot',
                 uptimeSeconds: 1,
                 reportIntervalSeconds: 15,
-                userStorage: options.storage
+                userStorage: options.aliceStorage
                   ? [
                       {
                         username: alice.username,
                         uid: alice.posix_uid,
-                        bytes: 1024,
-                        status: 'measured',
-                        observedAt
-                      },
-                      {
-                        username: bob.username,
-                        uid: alice.posix_uid,
-                        bytes: 9999,
-                        status: 'measured',
+                        ...options.aliceStorage,
                         observedAt
                       }
                     ]
-                  : [],
+                  : options.storage
+                    ? [
+                        {
+                          username: alice.username,
+                          uid: alice.posix_uid,
+                          bytes: 1024,
+                          status: 'measured',
+                          observedAt
+                        },
+                        {
+                          username: bob.username,
+                          uid: alice.posix_uid,
+                          bytes: 9999,
+                          status: 'measured',
+                          observedAt
+                        }
+                      ]
+                    : [],
                 inventory: {
                   operatingSystem: 'Linux',
                   cpu: { logicalCores: 1, model: 'Test', utilizationPercent: 0 },
@@ -129,6 +142,16 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
         const [afterGap] =
           await client`select login_milliseconds from workstation_user_usage where workstation_id=${workstation.id} and user_id=${alice.id}`;
         expect(Number(afterGap.login_milliseconds)).toBe(20000);
+        // A failed scan keeps the last measured size and when it was measured.
+        await heartbeat(210000, {
+          bootId: 'reboot-2',
+          aliceStorage: { bytes: null, status: 'scan_failed' }
+        });
+        const [afterFailedScan] =
+          await client`select storage_bytes, storage_status, storage_observed_at from workstation_user_usage where workstation_id=${workstation.id} and user_id=${alice.id}`;
+        expect(Number(afterFailedScan.storage_bytes)).toBe(1024);
+        expect(afterFailedScan.storage_status).toBe('scan_failed');
+        expect(new Date(afterFailedScan.storage_observed_at).getTime()).toBe(base);
         await client`delete from gpu_observations where gpu_id in (${gpuRows[0].id}, ${gpuRows[1].id})`;
         const { load } = await import('../../../routes/admin/workstations/[id]/users/+page.server');
         const event = (role: string) => ({
@@ -147,6 +170,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
           loginMilliseconds: 20000,
           gpuMilliseconds: 40000,
           storageBytes: 1024,
+          storageStatus: 'scan_failed',
           scheduledMilliseconds: 5000,
           bookingUsagePercent: 100,
           outsideBookingMilliseconds: 35000
@@ -170,6 +194,15 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
           loginMilliseconds: 20000,
           gpuMilliseconds: 40000
         });
+        // A home that no longer belongs to the user clears the size.
+        await heartbeat(220000, {
+          bootId: 'reboot-3',
+          aliceStorage: { bytes: null, status: 'identity_mismatch' }
+        });
+        const [afterMismatch] =
+          await client`select storage_bytes, storage_status from workstation_user_usage where workstation_id=${workstation.id} and user_id=${alice.id}`;
+        expect(afterMismatch.storage_bytes).toBeNull();
+        expect(afterMismatch.storage_status).toBe('identity_mismatch');
       } finally {
         vi.doUnmock('$lib/server/db');
         vi.resetModules();

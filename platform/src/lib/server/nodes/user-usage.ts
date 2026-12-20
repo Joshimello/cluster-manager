@@ -183,8 +183,10 @@ export async function recordUserUsage(
           lastObservedAt: report.observedAt,
           lastLoginAt: sql`coalesce(excluded.last_login_at, ${workstationUserUsage.lastLoginAt})`,
           lastGpuAt: sql`coalesce(excluded.last_gpu_at, ${workstationUserUsage.lastGpuAt})`,
-          storageBytes: sql`case when excluded.storage_observed_at is not null then excluded.storage_bytes else ${workstationUserUsage.storageBytes} end`,
-          storageObservedAt: sql`coalesce(excluded.storage_observed_at, ${workstationUserUsage.storageObservedAt})`,
+          // A failed or deferred scan keeps the last measured size and its
+          // date, so the page shows a stale figure instead of nothing.
+          storageBytes: sql`case when excluded.storage_observed_at is null or excluded.storage_status in ('scan_failed', 'scan_deferred') then ${workstationUserUsage.storageBytes} else excluded.storage_bytes end`,
+          storageObservedAt: sql`case when excluded.storage_observed_at is null or (excluded.storage_status in ('scan_failed', 'scan_deferred') and ${workstationUserUsage.storageBytes} is not null) then ${workstationUserUsage.storageObservedAt} else excluded.storage_observed_at end`,
           storageStatus: sql`case when excluded.storage_observed_at is not null then excluded.storage_status else ${workstationUserUsage.storageStatus} end`
         }
       });

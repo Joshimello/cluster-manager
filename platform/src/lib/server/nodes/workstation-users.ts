@@ -133,7 +133,7 @@ export async function loadWorkstationUsers(
       lastActivityAt,
       storageStale:
         account.storageObservedAt !== null &&
-        now.getTime() - account.storageObservedAt.getTime() > 15 * 60000
+        now.getTime() - account.storageObservedAt.getTime() > 60 * 60000
     };
   });
 }

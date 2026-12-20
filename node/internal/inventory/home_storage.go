@@ -17,99 +17,158 @@ import (
 	"github.com/Joshimello/cluster-manager/node/internal/reconcile"
 )
 
+const (
+	// A new pass starts this long after the previous one finished.
+	homeStoragePassInterval = 5 * time.Minute
+	// Large homes with millions of files take minutes to walk on a cold cache.
+	homeStorageUserTimeout = 10 * time.Minute
+	// The platform rejects heartbeats with more storage entries than this.
+	homeStorageMaxEntries = 4096
+)
+
 type homeStorageCollector struct {
 	workstationName, statePath string
 	mu                         sync.Mutex
 	running                    bool
-	nextIndex                  int
-	lastAttempt                time.Time
-	values                     []protocol.UserStorage
+	lastFinished               time.Time
+	values                     map[string]protocol.UserStorage
 }
 
 func newHomeStorageCollector(name, path string) *homeStorageCollector {
-	return &homeStorageCollector{workstationName: name, statePath: path}
+	return &homeStorageCollector{workstationName: name, statePath: path, values: map[string]protocol.UserStorage{}}
 }
 
-// Disk scans run away from the heartbeat, at most once every five minutes.
+// Disk scans run in the background, away from the heartbeat. Each heartbeat
+// reports the latest result per user, which a pass updates one user at a time.
 func (c *homeStorageCollector) snapshot(ctx context.Context) []protocol.UserStorage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.running && time.Since(c.lastAttempt) >= 5*time.Minute {
-		c.running, c.lastAttempt = true, time.Now()
+	if !c.running && time.Since(c.lastFinished) >= homeStoragePassInterval {
+		c.running = true
 		go func() {
-			budget, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			values := c.collect(budget)
+			c.collect(ctx)
 			c.mu.Lock()
-			c.values, c.running = values, false
+			c.running, c.lastFinished = false, time.Now()
 			c.mu.Unlock()
 		}()
 	}
-	return append([]protocol.UserStorage(nil), c.values...)
-}
-
-func (c *homeStorageCollector) collect(ctx context.Context) []protocol.UserStorage {
-	state, err := reconcile.LoadManagedState(c.statePath)
-	if err != nil || (c.workstationName != "" && state.WorkstationName != c.workstationName) {
-		return nil
-	}
-	names := make([]string, 0, len(state.Users))
-	for name := range state.Users {
+	names := make([]string, 0, len(c.values))
+	for name := range c.values {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	values := []protocol.UserStorage{}
-	startIndex := c.nextIndex
-	for offset := 0; offset < len(names); offset++ {
-		index := (startIndex + offset) % len(names)
-		if ctx.Err() != nil {
-			c.nextIndex = index
-			break
-		}
-		name := names[index]
-		managed := state.Users[name]
-		if managed.CreationPhase != "active" || managed.WorkstationID != state.WorkstationID || managed.WorkstationName != state.WorkstationName || managed.UID < 20000 || managed.UID > 59999 {
-			continue
-		}
-		value := protocol.UserStorage{Username: name, UID: uint32(managed.UID), ObservedAt: time.Now().UTC(), Status: "identity_mismatch"}
-		account, err := user.Lookup(name)
-		if err == nil && account.Uid == strconv.Itoa(managed.UID) && account.Gid == strconv.Itoa(managed.GID) && account.HomeDir == managed.HomeDirectory {
-			info, statErr := os.Lstat(managed.HomeDirectory)
-			if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-				if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid == uint32(managed.UID) {
-					value.Status = "scan_failed"
-					if ctx.Err() != nil {
-						value.Status = "scan_deferred"
-					} else {
-						scanContext, cancel := context.WithTimeout(ctx, 5*time.Second)
-						bytes, scanErr := homeDiskBytes(scanContext, managed.HomeDirectory)
-						cancel()
-						if scanErr == nil {
-							value.Bytes, value.Status = &bytes, "measured"
-						}
-					}
-				}
-			}
-		}
-		value.ObservedAt = time.Now().UTC()
-		values = append(values, value)
-		if len(values) == 4096 {
-			c.nextIndex = (index + 1) % len(names)
-			break
-		}
+	if len(names) > homeStorageMaxEntries {
+		names = names[:homeStorageMaxEntries]
+	}
+	values := make([]protocol.UserStorage, 0, len(names))
+	for _, name := range names {
+		values = append(values, c.values[name])
 	}
 	return values
 }
 
+// collect scans every eligible home once, one at a time, and returns the
+// results of this pass.
+func (c *homeStorageCollector) collect(ctx context.Context) []protocol.UserStorage {
+	state, err := reconcile.LoadManagedState(c.statePath)
+	if err != nil || (c.workstationName != "" && state.WorkstationName != c.workstationName) {
+		c.mu.Lock()
+		c.values = map[string]protocol.UserStorage{}
+		c.mu.Unlock()
+		return nil
+	}
+	names := []string{}
+	for name, managed := range state.Users {
+		if managed.CreationPhase == "active" && managed.WorkstationID == state.WorkstationID && managed.WorkstationName == state.WorkstationName && managed.UID >= 20000 && managed.UID <= 59999 {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	eligible := make(map[string]bool, len(names))
+	for _, name := range names {
+		eligible[name] = true
+	}
+	c.mu.Lock()
+	for name := range c.values {
+		if !eligible[name] {
+			delete(c.values, name)
+		}
+	}
+	c.mu.Unlock()
+
+	values := []protocol.UserStorage{}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			break
+		}
+		value := measureHome(ctx, name, state.Users[name])
+		if ctx.Err() != nil {
+			// Shutting down: an interrupted scan says nothing about the home.
+			break
+		}
+		c.mu.Lock()
+		c.values[name] = value
+		c.mu.Unlock()
+		values = append(values, value)
+	}
+	return values
+}
+
+func measureHome(ctx context.Context, name string, managed reconcile.ManagedUser) protocol.UserStorage {
+	value := protocol.UserStorage{Username: name, UID: uint32(managed.UID), Status: "identity_mismatch"}
+	account, err := user.Lookup(name)
+	if err == nil && account.Uid == strconv.Itoa(managed.UID) && account.Gid == strconv.Itoa(managed.GID) && account.HomeDir == managed.HomeDirectory {
+		info, statErr := os.Lstat(managed.HomeDirectory)
+		if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid == uint32(managed.UID) {
+				value.Status = "scan_failed"
+				scanContext, cancel := context.WithTimeout(ctx, homeStorageUserTimeout)
+				bytes, scanErr := homeDiskBytes(scanContext, managed.HomeDirectory)
+				cancel()
+				if scanErr == nil {
+					value.Bytes, value.Status = &bytes, "measured"
+				}
+			}
+		}
+	}
+	value.ObservedAt = time.Now().UTC()
+	return value
+}
+
 func homeDiskBytes(ctx context.Context, home string) (uint64, error) {
 	// Allocated blocks, no following symlinks or crossing filesystem boundaries.
-	output, err := exec.CommandContext(ctx, "du", "--summarize", "--block-size=1", "--one-file-system", "--", home).Output()
-	if err != nil {
+	name, args := lowPriority("du", "--summarize", "--block-size=1", "--one-file-system", "--", home)
+	output, err := exec.CommandContext(ctx, name, args...).Output()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return 0, ctxErr
+	}
+	// du exits non-zero when a file disappears mid-scan (checkpoints, temp
+	// files) but still prints the total of everything else, which is accurate
+	// enough for a usage figure.
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
 		return 0, err
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) == 0 {
+		if err != nil {
+			return 0, err
+		}
 		return 0, errors.New("empty disk usage result")
 	}
 	return strconv.ParseUint(fields[0], 10, 64)
+}
+
+// lowPriority runs a command at idle I/O and lowest CPU priority when the
+// tools exist, so scanning large homes does not slow down users' jobs. Both
+// tools exec the command, so cancelling still kills it directly.
+func lowPriority(name string, args ...string) (string, []string) {
+	command := append([]string{name}, args...)
+	if path, err := exec.LookPath("ionice"); err == nil {
+		command = append([]string{path, "-c", "3"}, command...)
+	}
+	if path, err := exec.LookPath("nice"); err == nil {
+		command = append([]string{path, "-n", "19"}, command...)
+	}
+	return command[0], command[1:]
 }

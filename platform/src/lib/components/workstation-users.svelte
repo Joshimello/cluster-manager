@@ -150,10 +150,12 @@
                     : storageSize(user.storageBytes)}</span
                 >
                 <span class="text-muted-foreground text-xs"
-                  >{user.storageStatus && user.storageStatus !== 'measured'
+                  >{user.storageBytes === null &&
+                  user.storageStatus &&
+                  user.storageStatus !== 'measured'
                     ? user.storageStatus.replaceAll('_', ' ')
                     : user.storageObservedAt
-                      ? `${user.storageStale ? 'Stale · ' : ''}${dateTime.format(user.storageObservedAt)}`
+                      ? `${user.storageStale ? 'Stale · ' : ''}${dateTime.format(user.storageObservedAt)}${user.storageStatus && user.storageStatus !== 'measured' ? ` · last scan ${user.storageStatus.replace('scan_', '').replaceAll('_', ' ')}` : ''}`
                       : 'Awaiting node report'}</span
                 >
               </div></Table.Cell
