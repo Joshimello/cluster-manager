@@ -10,7 +10,9 @@
     fields = {},
     targets = [],
     allowHomeDeletion = false,
-    disabled = false
+    disabled = false,
+    open = $bindable(false),
+    showTrigger = true
   }: {
     action: string;
     username: string;
@@ -20,26 +22,33 @@
     targets?: string[];
     allowHomeDeletion?: boolean;
     disabled?: boolean;
+    /** Opens the dialog; set it from outside, for example from a menu item. */
+    open?: boolean;
+    showTrigger?: boolean;
   } = $props();
   const confirmationId = $props.id();
   let dialog: HTMLDialogElement;
   let confirmation = $state('');
   let deleteHome = $state(false);
+  $effect(() => {
+    if (open && !dialog.open) {
+      confirmation = '';
+      deleteHome = false;
+      dialog.showModal();
+    }
+  });
 </script>
 
-<Button
-  type="button"
-  variant={allowHomeDeletion ? 'destructive' : 'outline'}
-  size="sm"
-  {disabled}
-  onclick={() => {
-    confirmation = '';
-    deleteHome = false;
-    dialog.showModal();
-  }}>{label}</Button
->
+{#if showTrigger}<Button
+    type="button"
+    variant={allowHomeDeletion ? 'destructive' : 'outline'}
+    size="sm"
+    {disabled}
+    onclick={() => (open = true)}>{label}</Button
+  >{/if}
 <dialog
   bind:this={dialog}
+  onclose={() => (open = false)}
   aria-label={label}
   class="bg-background text-foreground whitespace-normal fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border p-6 shadow-xl backdrop:bg-black/50"
 >

@@ -8,9 +8,11 @@ networking, or renumber Linux identities.
 
 ## Import an existing account
 
-Open **Administration → Workstations → workstation → Users**. Local discovery is
-read-only and shows human accounts, numeric IDs, home paths, ownership, eligibility,
-and conflict reasons. System accounts and accounts with disabled login shells are
+Open **Administration → Workstations → workstation → Users**. The table lists every
+account on that workstation; accounts the platform does not manage are marked **Not
+managed** with the reason if they cannot be imported (filter with **Not managed**).
+Local discovery is read-only and covers human accounts, numeric IDs, home paths,
+ownership, eligibility, and conflict reasons. System accounts and accounts with disabled login shells are
 excluded. An importable account must have:
 
 - A platform-compatible username (3–32 lowercase letters, digits, `_` or `-`, beginning with a letter).
@@ -18,7 +20,7 @@ excluded. An importable account must have:
 - An ordinary, user-owned `/home/<username>` directory under the ordinary root-owned `/home` parent.
 - No conflicting platform username, numeric identity, discovered identity reservation, or deleted user tombstone.
 
-Choose **Import account**, review the exact identity, and type the username. This
+Choose **Import account…** from the row's **⋯** menu, review the exact identity, and type the username. This
 explicitly transfers full management, including future deletion rights. A new
 platform user is a regular user, keeps the local UID/GID, and receives a temporary
 password shown once. It is a local account: the person signs in with that password under
@@ -46,8 +48,8 @@ NAS administrator identities are never changed by import.
 ## Revoke access or delete accounts
 
 **Revoke access** locks login on that assignment while preserving the Linux account
-and files. **Remove workstation account** revokes the assignment and removes only
-that machine's managed Linux account. The platform user and other assignments remain.
+and files. **Remove from workstation…** (in the row's **⋯** menu on the workstation
+Users tab) revokes the assignment and removes only that machine's managed Linux account. The platform user and other assignments remain.
 
 **Delete user** immediately disables web access, revokes sessions and assignments,
 and cancels applicable reservations. Cleanup is tracked on every workstation with

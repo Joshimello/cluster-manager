@@ -14,6 +14,7 @@ import { getDatabase } from '$lib/server/db';
 import { workstations } from '$lib/server/db/schema';
 import { isWorkstationId } from '$lib/server/nodes/credentials';
 import { loadWorkstationUsers } from '$lib/server/nodes/workstation-users';
+import { workstationAccountRows } from '$lib/workstation-account-rows';
 
 import type { Actions, PageServerLoad } from './$types';
 
@@ -31,9 +32,12 @@ export const load: PageServerLoad = async ({ locals, params }) => {
     .limit(1);
   if (!workstation) error(404, 'Workstation not found');
   const gpuState = await loadWorkstationGpus(workstation.id);
+  const management = await loadAccountManagement(workstation);
+  const users = await loadWorkstationUsers(workstation, gpuState);
   return {
-    accountManagement: await loadAccountManagement(workstation),
-    managedUsers: await loadWorkstationUsers(workstation, gpuState),
+    rows: workstationAccountRows(users, management.accounts, management.operations),
+    operations: management.operations,
+    accountManagement: { supported: management.supported, fresh: management.fresh },
     userUsageStartedAt: workstation.userUsageStartedAt
   };
 };

@@ -165,7 +165,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
         });
         const view = await load(event('admin') as Parameters<typeof load>[0]);
         expect(
-          view?.managedUsers.find((user: { id: string }) => user.id === alice.id)
+          view?.rows.find((row: { user: { id: string } | null }) => row.user?.id === alice.id)?.user
         ).toMatchObject({
           loginMilliseconds: 20000,
           gpuMilliseconds: 40000,
@@ -175,17 +175,16 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
           bookingUsagePercent: 100,
           outsideBookingMilliseconds: 35000
         });
-        expect(view?.managedUsers.find((user: { id: string }) => user.id === bob.id)).toMatchObject(
-          {
-            assignmentStatus: 'unassigned',
-            gpuMilliseconds: 0
-          }
-        );
+        // Unassigned users with nothing on this workstation are not listed.
+        expect(
+          view?.rows.some((row: { user: { id: string } | null }) => row.user?.id === bob.id)
+        ).toBe(false);
         expect(view?.userUsageStartedAt).not.toBeNull();
         await client`update workstations set last_heartbeat_at = now(), inventory_observed_at = now() - interval '5 minutes' where id = ${workstation.id}`;
         const staleView = await load(event('admin') as Parameters<typeof load>[0]);
         expect(
-          staleView?.managedUsers.find((user: { id: string }) => user.id === alice.id)
+          staleView?.rows.find((row: { user: { id: string } | null }) => row.user?.id === alice.id)
+            ?.user
         ).toMatchObject({
           currentSessions: null,
           currentGpuCount: null,
