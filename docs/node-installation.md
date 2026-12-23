@@ -99,9 +99,9 @@ unless the platform accepts its replacement.
 
 ## Updates from the admin UI
 
-Nodes that advertise managed-update support can be updated from **Administration →
-Workstations → Node software update**. Enter an exact newer stable release and type the
-workstation name to confirm. The node downloads the GitHub release itself, verifies the
+Nodes that advertise managed-update support can be updated to the latest stable release
+from **Administration → Updates**, one at a time or with **Update all**, or from a
+workstation's **Software updates** tab. The node downloads the GitHub release itself, verifies the
 published SHA-256 checksum and the candidate's reported version, and reports progress
 back to the platform.
 
@@ -118,7 +118,7 @@ Existing nodes need one manual upgrade to a release that supports managed update
 sudo /usr/local/sbin/cluster-node upgrade
 ```
 
-After its next heartbeat, the admin page will show **Managed updates: Supported**.
+After its next heartbeat, the admin page can update it.
 Roll out a new release to one non-critical node first and verify its heartbeat, version,
 GPU telemetry, and `cluster-node doctor` result before updating the remaining nodes.
 

@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { and, desc, isNull, eq } from 'drizzle-orm';
+import { and, asc, desc, isNull, eq } from 'drizzle-orm';
 import { requireAdmin } from '$lib/server/auth/guards';
 import { getDatabase } from '$lib/server/db';
 import { platformUpdates, workstations, nodeUpdates } from '$lib/server/db/schema';
@@ -12,16 +12,13 @@ import {
   updaterConfigured,
   updaterReady
 } from '$lib/server/platform-updates/service';
-import {
-  managedUpdateCapability,
-  isNewerStableRelease,
-  parseStableRelease
-} from '$lib/server/nodes/updates';
+import { nodeUpdateView, updateNodesAction } from '$lib/server/nodes/request-update';
+import { expireNodeUpdates, parseStableRelease } from '$lib/server/nodes/updates';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
   requireAdmin(locals);
-  await expirePendingUpdates();
+  await Promise.all([expirePendingUpdates(), expireNodeUpdates()]);
   const [check, ready, history, nodes, updates] = await Promise.all([
     checkPlatformRelease(),
     updaterReady(),
@@ -30,13 +27,17 @@ export const load: PageServerLoad = async ({ locals }) => {
       .select({
         id: workstations.id,
         name: workstations.displayName,
-        version: workstations.nodeVersion,
-        capabilities: workstations.nodeCapabilities,
+        nodeVersion: workstations.nodeVersion,
+        nodeCapabilities: workstations.nodeCapabilities,
         lastHeartbeatAt: workstations.lastHeartbeatAt
       })
       .from(workstations)
-      .where(and(isNull(workstations.deletedAt), eq(workstations.status, 'active'))),
-    getDatabase().select().from(nodeUpdates).orderBy(desc(nodeUpdates.createdAt)).limit(100)
+      .where(and(isNull(workstations.deletedAt), eq(workstations.status, 'active')))
+      .orderBy(asc(workstations.name)),
+    getDatabase()
+      .selectDistinctOn([nodeUpdates.workstationId])
+      .from(nodeUpdates)
+      .orderBy(nodeUpdates.workstationId, desc(nodeUpdates.createdAt))
   ]);
   return {
     installed: platformVersion,
@@ -47,21 +48,18 @@ export const load: PageServerLoad = async ({ locals }) => {
     configured: updaterConfigured(),
     history,
     nodes: nodes.map((node) => ({
-      ...node,
-      supported: node.capabilities.includes(managedUpdateCapability),
-      available:
-        check.release &&
-        !check.error &&
-        node.version &&
-        isNewerStableRelease(node.version, check.release.version)
-          ? check.release.version
-          : null,
-      latestUpdate: updates.find((update) => update.workstationId === node.id)?.status ?? null
+      name: node.name,
+      ...nodeUpdateView(
+        node,
+        updates.find((update) => update.workstationId === node.id),
+        check
+      )
     }))
   };
 };
 
 export const actions: Actions = {
+  updateNodes: updateNodesAction,
   check: async ({ locals }) => {
     requireAdmin(locals);
     const check = await checkPlatformRelease(true);

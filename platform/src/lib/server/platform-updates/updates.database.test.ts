@@ -24,7 +24,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
       vi.resetModules();
       vi.doMock('$lib/server/db', () => ({ getDatabase: () => database }));
       vi.doMock('$lib/server/version', () => ({ platformVersion: 'v0.6.0' }));
-      vi.doMock('./releases', () => ({
+      vi.doMock('./releases', async () => ({
+        ...(await vi.importActual<typeof import('./releases')>('./releases')),
         checkPlatformRelease: async () => ({ release: { version: 'v0.7.0' }, error: null })
       }));
       process.env.PLATFORM_UPDATER_TOKEN = token;
@@ -55,6 +56,58 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
         headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
         body: JSON.stringify(body)
       });
+    it('updates nodes to the latest release and reports the ones it cannot', async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const add = async (name: string, version: string, seconds: number) =>
+        (
+          await client`insert into workstations(name,display_name,credential_hash,node_version,node_capabilities,last_heartbeat_at)
+          values(${`${name}-${suffix}`},${name},${randomUUID()},${version},'["managed-update-v1"]'::jsonb,now()-make_interval(secs=>${seconds})) returning id`
+        )[0].id as string;
+      const old = await add('old', 'v0.6.0', 0);
+      const offline = await add('offline', 'v0.6.0', 3600);
+      const current = await add('current', 'v0.7.0', 0);
+      const ids = [old, offline, current];
+      const update = page.actions.updateNodes!;
+      const submit = (workstationIds: string[], version = 'v0.7.0', role = 'admin') =>
+        update({
+          locals: { user: { id: actor, role, mustChangePassword: false } },
+          request: new Request('http://localhost/admin/updates', {
+            method: 'POST',
+            body: new URLSearchParams([
+              ['version', version],
+              ...workstationIds.map((id) => ['workstationId', id])
+            ])
+          })
+        } as Parameters<typeof update>[0]);
+      try {
+        await expect(submit([old], 'v0.7.0', 'user')).rejects.toHaveProperty('location');
+        expect(await submit([old], 'v0.6.9')).toMatchObject({ status: 409 });
+        expect(await submit([])).toMatchObject({ status: 400 });
+        expect(await submit([offline])).toMatchObject({ status: 409 });
+        expect(await submit([current])).toMatchObject({ status: 409 });
+        expect(await submit([old])).toMatchObject({ success: true });
+        expect(await submit([old])).toMatchObject({
+          status: 409,
+          data: { message: 'An update is already in progress.' }
+        });
+        const rows =
+          await client`select workstation_id,source_version,target_version from node_updates where workstation_id in ${client(ids)}`;
+        expect(rows).toEqual([
+          { workstation_id: old, source_version: 'v0.6.0', target_version: 'v0.7.0' }
+        ]);
+        const view = await page.load({
+          locals: { user: { id: actor, role: 'admin', mustChangePassword: false } }
+        } as Parameters<typeof page.load>[0]);
+        const node = (id: string) =>
+          view!.nodes.find((entry: { workstationId: string }) => entry.workstationId === id);
+        expect(node(old)).toMatchObject({ updatingTo: 'v0.7.0' });
+        expect(node(offline)).toMatchObject({ available: 'v0.7.0', online: false });
+        expect(node(current)).toMatchObject({ available: null, updatingTo: null });
+      } finally {
+        await client`delete from node_updates where workstation_id in ${client(ids)}`;
+        await client`delete from workstations where id in ${client(ids)}`;
+      }
+    });
     it('rejects web users and unauthorized updater calls', async () => {
       const install = page.actions.install!;
       for (const user of [

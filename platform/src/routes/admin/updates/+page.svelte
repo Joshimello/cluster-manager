@@ -4,8 +4,11 @@
   import { resolve } from '$app/paths';
   import { enhance } from '$app/forms';
   import PageHeader from '$lib/components/page-header.svelte';
+  import FeedbackAlert from '$lib/components/feedback-alert.svelte';
+  import NodeUpdateControl from '$lib/components/node-update-control.svelte';
   import AccountConfirmation from '$lib/components/account-confirmation.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
+  import { relativeTime } from '$lib/format';
   import * as Card from '$lib/components/ui/card/index.js';
   import * as Table from '$lib/components/ui/table/index.js';
   let { data, form } = $props();
@@ -16,6 +19,11 @@
       ['pending', 'preparing', 'backing_up', 'restarting'].includes(update.status)
     )
   );
+  let nodesUpdating = $derived(data.nodes.some((node) => node.updatingTo));
+  let updatable = $derived(
+    data.nodes.filter((node) => node.available && node.supported && node.online && !node.updatingTo)
+  );
+  let updatingAll = $state(false);
   onMount(() => {
     let stopped = false;
     const installedAtMount = data.installed;
@@ -40,7 +48,7 @@
       } catch {
         reconnecting = true;
       }
-      if (!stopped) timer = setTimeout(poll, active ? 3000 : 60_000);
+      if (!stopped) timer = setTimeout(poll, active || nodesUpdating ? 3000 : 60_000);
     };
     timer = setTimeout(poll, 3000);
     return () => {
@@ -56,19 +64,14 @@
 <div class="grid w-full min-w-0 content-start gap-6">
   <PageHeader
     title="Updates"
-    description="Check releases and update your platform and workstations."
+    description="Keep the platform and workstations on the latest release."
   />
-  {#if form?.message}<p role="status" class="rounded-lg border p-4 text-sm">{form.message}</p>{/if}
+  {#if form?.message}<FeedbackAlert message={form.message} success={form.success} />{/if}
   {#if reconnecting}<p role="status" class="rounded-lg border p-4 text-sm">
       Waiting for the platform to reconnect. Keep this page open.
     </p>{/if}
   <Card.Root>
-    <Card.Header
-      ><Card.Title>Platform</Card.Title><Card.Description
-        >Automatic checks every six hours. Updates are installed only when an administrator requests
-        them.</Card.Description
-      ></Card.Header
-    >
+    <Card.Header><Card.Title>Platform</Card.Title></Card.Header>
     <Card.Content class="grid gap-4">
       <div class="flex flex-wrap items-center gap-3">
         <span>Installed <strong>{data.installed}</strong></span>{#if data.available}<span
@@ -77,19 +80,13 @@
             class="text-muted-foreground text-sm">Up to date</span
           >{/if}
       </div>
-      <p class="text-muted-foreground text-sm">
-        Updater: {active && data.configured
-          ? 'Updating'
-          : data.ready
-            ? 'Online'
-            : data.configured
-              ? 'Offline'
-              : 'Setup required'}
-      </p>
+      {#if active}<p class="text-muted-foreground text-sm">
+          Updating to {active.targetVersion}…
+        </p>{/if}
       {#if !data.ready && !active}<p class="text-muted-foreground text-sm">
           {data.configured
-            ? 'Start the updater in Container Manager to install releases.'
-            : 'Install the updater once on the management host to enable updates here.'}
+            ? 'The updater is offline. Start it in Container Manager.'
+            : 'The updater is not set up.'}
           <a
             class="underline"
             href="https://github.com/Joshimello/cluster-manager/blob/main/docs/platform-updates.md"
@@ -97,11 +94,8 @@
             rel="noreferrer">Setup instructions</a
           >
         </p>{/if}
-      {#if data.check.checkedAt}<p class="text-muted-foreground text-sm">
-          Last checked {time(data.check.checkedAt)}
-        </p>{/if}
       {#if data.check.error}<p role="status" class="text-sm">{data.check.error}</p>{/if}
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <form
           method="POST"
           action="?/check"
@@ -129,6 +123,9 @@
             description={`Install ${data.available}? The updater will back up the database and configuration, then restart the platform. The website will briefly be unavailable. Failed migrations may require restoring the backup; older images are not automatically restored.`}
             disabled={!data.ready || !!active}
           />{/if}
+        {#if data.check.checkedAt}<span class="text-muted-foreground text-sm"
+            >Checked {relativeTime(data.check.checkedAt)}</span
+          >{/if}
       </div>
       {#if data.check.release}<details>
           <summary class="cursor-pointer text-sm font-medium"
@@ -146,8 +143,64 @@
         </details>{/if}
     </Card.Content>
   </Card.Root>
+  <Card.Root>
+    <Card.Header class="flex flex-row items-center justify-between gap-4">
+      <Card.Title>Workstations</Card.Title>
+      {#if updatable.length > 1}
+        <form
+          method="POST"
+          action="?/updateNodes"
+          use:enhance={() => {
+            updatingAll = true;
+            return async ({ update }) => {
+              await update();
+              updatingAll = false;
+            };
+          }}
+        >
+          {#each updatable as node (node.workstationId)}<input
+              type="hidden"
+              name="workstationId"
+              value={node.workstationId}
+            />{/each}
+          <input type="hidden" name="version" value={updatable[0].available} />
+          <Button type="submit" size="sm" disabled={updatingAll}>Update all</Button>
+        </form>
+      {/if}
+    </Card.Header>
+    <Card.Content>
+      {#if data.nodes.length}
+        <Table.Root>
+          <Table.Header>
+            <Table.Row>
+              <Table.Head>Workstation</Table.Head>
+              <Table.Head>Installed</Table.Head>
+              <Table.Head class="text-right">Update</Table.Head>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {#each data.nodes as node (node.workstationId)}
+              <Table.Row>
+                <Table.Cell
+                  ><a
+                    class="font-medium underline-offset-4 hover:underline"
+                    href={resolve('/admin/workstations/[id]/updates', { id: node.workstationId })}
+                    >{node.name}</a
+                  ></Table.Cell
+                >
+                <Table.Cell>{node.version ?? 'Unknown'}</Table.Cell>
+                <Table.Cell class="text-right"><NodeUpdateControl {node} /></Table.Cell>
+              </Table.Row>
+            {/each}
+          </Table.Body>
+        </Table.Root>
+      {:else}
+        <p class="text-muted-foreground text-sm">No workstations enrolled.</p>
+      {/if}
+    </Card.Content>
+  </Card.Root>
   <Card.Root
-    ><Card.Header><Card.Title>Update history</Card.Title></Card.Header><Card.Content>
+    ><Card.Header><Card.Title>Platform history</Card.Title></Card.Header><Card.Content>
       {#if data.history.length}<Table.Root
           ><Table.Header
             ><Table.Row
@@ -169,39 +222,6 @@
               >{/each}</Table.Body
           ></Table.Root
         >{:else}<p class="text-muted-foreground text-sm">No platform updates requested yet.</p>{/if}
-    </Card.Content></Card.Root
-  >
-  <Card.Root
-    ><Card.Header
-      ><Card.Title>Workstations</Card.Title><Card.Description
-        >Install node releases from each workstation’s Software updates tab.</Card.Description
-      ></Card.Header
-    ><Card.Content>
-      {#if data.nodes.length}<Table.Root
-          ><Table.Header
-            ><Table.Row
-              ><Table.Head>Workstation</Table.Head><Table.Head>Installed</Table.Head><Table.Head
-                >Update support</Table.Head
-              ><Table.Head>Latest update</Table.Head></Table.Row
-            ></Table.Header
-          ><Table.Body
-            >{#each data.nodes as node (node.id)}<Table.Row
-                ><Table.Cell
-                  ><a class="underline" href={resolve('/admin/workstations/[id]', { id: node.id })}
-                    >{node.name}</a
-                  ></Table.Cell
-                ><Table.Cell
-                  >{node.version || 'Unknown'}{#if node.available}<span
-                      class="bg-primary/10 ml-2 rounded-full px-2 py-1 text-xs"
-                      >{node.available} available</span
-                    >{/if}</Table.Cell
-                ><Table.Cell
-                  >{node.supported ? 'Managed updates' : 'Manual upgrade required'}</Table.Cell
-                ><Table.Cell>{node.latestUpdate?.replaceAll('_', ' ') ?? '—'}</Table.Cell
-                ></Table.Row
-              >{/each}</Table.Body
-          ></Table.Root
-        >{:else}<p class="text-muted-foreground text-sm">No workstations enrolled.</p>{/if}
     </Card.Content></Card.Root
   >
 </div>

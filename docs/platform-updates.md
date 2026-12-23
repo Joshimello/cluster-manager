@@ -4,8 +4,8 @@
 six hours, with a manual **Check for updates** button. Prereleases and drafts are
 excluded. Installation is always an explicit administrator action with the exact
 target release typed into a confirmation dialog. Regular users cannot check privileged
-status, request updates, or access update history. Node updates remain available from
-each workstation's Software updates tab; the Updates page links to these machines.
+status, request updates, or access update history. The same page
+updates workstation nodes to the latest release.
 
 ## One-time setup
 
@@ -50,7 +50,7 @@ For repository Compose deployments:
    separately pinned. Platform updates intentionally leave PostgreSQL and the helper
    container running. Use the two-file command above for any later full-stack rebuild.
 
-5. Open **Admin → Updates** and verify **Updater: Online**. The helper polls every
+5. Open **Admin → Updates** and check that no updater warning is shown. The helper polls every
    ten seconds. Requests expire after fifteen minutes if they have not been picked up.
 
 ## Synology Container Manager
