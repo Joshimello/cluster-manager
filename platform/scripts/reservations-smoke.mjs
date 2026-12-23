@@ -57,7 +57,6 @@ try {
   const page = await loser.user.request('/dashboard');
   const html = await page.text();
   assert.match(html, /aria-label="GPU availability"/);
-  assert.match(html, /Your reservations/);
   assert.match(html, /slot-[ab]-/);
   result = await actionResult(
     await loser.user.form('/dashboard?/create', {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 
 import { requireReadyUser } from '$lib/server/auth/guards';
@@ -7,11 +7,16 @@ import {
   gpus,
   reservations,
   workstationAssignments,
+  workstationUserUsage,
   workstations,
   users
 } from '$lib/server/db/schema';
+import { homeStorageOverLimit } from '$lib/home-storage';
+import { loadMyGpuProcesses } from '$lib/server/nodes/my-processes';
+import { loadHomeStorageWarningGib } from '$lib/server/platform-settings';
 import { workstationSshAddress, workstationSshCommand } from '$lib/server/nodes/ssh-address';
 import { slotCalendar } from '$lib/server/reservations/calendar';
+import { loadIdleBookingIds } from '$lib/server/reservations/idle-bookings';
 import { cancelReservation, createReservations } from '$lib/server/reservations/service';
 import { maximumReservationSlots } from '$lib/reservation-limits';
 import { localDateKey } from '$lib/reservation-week';
@@ -21,17 +26,6 @@ import type { Actions, PageServerLoad } from './$types';
 
 function formString(formData: FormData, name: string): string {
   return String(formData.get(name) ?? '');
-}
-
-type ReservationState = 'cancelled' | 'completed' | 'current' | 'upcoming';
-
-function reservationState(
-  reservation: { status: string; startAt: Date; endAt: Date },
-  now: Date
-): ReservationState {
-  if (reservation.status === 'cancelled') return 'cancelled';
-  if (reservation.endAt <= now) return 'completed';
-  return reservation.startAt <= now ? 'current' : 'upcoming';
 }
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -48,13 +42,25 @@ export const load: PageServerLoad = async ({ locals }) => {
       sshAddressOverride: workstations.sshAddressOverride,
       sshPortOverride: workstations.sshPortOverride,
       provisioningStatus: workstationAssignments.provisioningStatus,
-      provisioningMessage: workstationAssignments.provisioningMessage
+      provisioningMessage: workstationAssignments.provisioningMessage,
+      inventory: workstations.inventory,
+      inventoryObservedAt: workstations.inventoryObservedAt,
+      storageBytes: workstationUserUsage.storageBytes,
+      storageObservedAt: workstationUserUsage.storageObservedAt
     })
     .from(workstationAssignments)
     .innerJoin(workstations, eq(workstationAssignments.workstationId, workstations.id))
+    .leftJoin(
+      workstationUserUsage,
+      and(
+        eq(workstationUserUsage.workstationId, workstations.id),
+        eq(workstationUserUsage.userId, user.id)
+      )
+    )
     .where(
       and(eq(workstationAssignments.userId, user.id), eq(workstationAssignments.status, 'active'))
-    );
+    )
+    .orderBy(asc(workstations.name));
 
   const workstationIds =
     user.role === 'admin'
@@ -122,52 +128,44 @@ export const load: PageServerLoad = async ({ locals }) => {
     )
     .orderBy(asc(reservations.startAt), asc(gpus.localIndex));
 
-  // The dashboard only lists the past week of a user's own reservations plus everything
-  // still current or upcoming. Older rows stay in the database for usage accounting.
-  const historyCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const myReservations = await getDatabase()
-    .select({
-      id: reservations.id,
-      status: reservations.status,
-      gpuId: gpus.id,
-      gpuIndex: gpus.localIndex,
-      gpuModel: gpus.model,
-      workstationName: workstations.name,
-      userId: reservations.userId,
-      username: users.username,
-      displayName: users.displayName,
-      quotaKind: reservations.quotaKind,
-      overnightSlot: reservations.overnightSlot,
-      startAt: reservations.startAt,
-      endAt: reservations.endAt,
-      cancelledAt: reservations.cancelledAt,
-      isAdminOverride: reservations.isAdminOverride
-    })
-    .from(reservations)
-    .innerJoin(users, eq(reservations.userId, users.id))
-    .innerJoin(gpus, eq(reservations.gpuId, gpus.id))
-    .innerJoin(workstations, eq(gpus.workstationId, workstations.id))
-    .where(and(eq(reservations.userId, user.id), gt(reservations.endAt, historyCutoff)))
-    .orderBy(desc(reservations.startAt))
-    .limit(200);
+  const [homeStorageWarningGib, running, idleBookingIds] = await Promise.all([
+    loadHomeStorageWarningGib(),
+    loadMyGpuProcesses(user, assignments, now),
+    loadIdleBookingIds(user, now)
+  ]);
 
   return {
     user,
+    // Listed field by field: the host inventory names other people's sessions.
     assignments: assignments.map((assignment) => ({
-      ...assignment,
+      workstationId: assignment.workstationId,
+      workstationName: assignment.workstationName,
+      workstationDisplayName: assignment.workstationDisplayName,
+      provisioningStatus: assignment.provisioningStatus,
+      provisioningMessage: assignment.provisioningMessage,
+      sshPortOverride: assignment.sshPortOverride,
       sshAddress: workstationSshAddress(assignment),
-      sshCommand: workstationSshCommand(user.username, assignment)
+      sshCommand: workstationSshCommand(user.username, assignment),
+      disk: assignment.inventory && {
+        freeBytes: Math.max(
+          0,
+          assignment.inventory.storage.totalBytes - assignment.inventory.storage.usedBytes
+        ),
+        totalBytes: assignment.inventory.storage.totalBytes
+      },
+      storageBytes: assignment.storageBytes,
+      storageObservedAt: assignment.storageObservedAt,
+      storageOverLimit: homeStorageOverLimit(assignment.storageBytes, homeStorageWarningGib)
     })),
+    homeStorageWarningGib,
+    running,
+    idleBookingIds,
     gpus: availableGpus,
     schedule: schedule.map((reservation) => ({
       ...reservation,
       owner: reservation.userId === user.id ? 'You' : reservation.displayName,
       mine: reservation.userId === user.id,
       state: reservation.startAt <= now ? 'current' : 'upcoming'
-    })),
-    myReservations: myReservations.map((reservation) => ({
-      ...reservation,
-      state: reservationState(reservation, now)
     })),
     timeZone,
     todayKey: localDateKey(now, timeZone),

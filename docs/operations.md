@@ -14,9 +14,17 @@ or separate slots across dates for the same GPU. Selections persist when changin
 clicking a slot on another GPU starts a new selection. The selection bar shows the
 remaining standard, dynamic and overnight allowance. Submitting reserves every selected
 slot or none; a conflict or limit failure preserves the selection for correction. Each
-slot remains a separate reservation and can be cancelled individually. The dashboard
-lists your reservations from the past week; older records are kept for usage statistics
-and audit but no longer shown there.
+slot remains a separate reservation and can be cancelled individually. To
+cancel one, click your booking on the board. Past reservations are kept for usage
+statistics and audit but are not shown on the dashboard.
+
+Below the board, the dashboard lists your workstations with their SSH command, your home
+folder size and the free space on the shared disk, and your own running GPU processes with
+whether you have that GPU booked. A warning appears when your home folder on any one
+workstation is over the limit set in **Administration → Settings → Home storage warning**
+(250 GiB by default; 0 turns it off); nothing is blocked or deleted. A notice with a
+**Release** button appears when a GPU you have booked has run none of your processes for
+15 minutes. It is not shown while the workstation has no current GPU reading.
 
 Administrators can change the following global limits
 in **Administration → Reservations → Booking limits**:
@@ -176,10 +184,10 @@ set `PLATFORM_VERSION` back to that release tag.
 
 ### Workstation node updates
 
-Once a node advertises managed-update support, an administrator can install an exact
-newer stable release from that workstation's detail page. Only online, active, enrolled
-nodes are eligible, only one update may be active per node, and the administrator must
-type the workstation name before dispatch. A pending instruction can be cancelled until
+Once a node advertises managed-update support, an administrator can update it to the
+latest stable release from **Administration → Updates** (one node or **Update all**) or
+from the workstation's **Software updates** tab. Only online, active, enrolled nodes are
+eligible and only one update may be active per node. A pending instruction can be cancelled until
 the node claims it.
 
 The node verifies GitHub's release checksum and the candidate version before changing

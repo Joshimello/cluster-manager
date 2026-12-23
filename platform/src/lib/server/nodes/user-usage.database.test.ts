@@ -31,6 +31,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
       const base = Math.floor(Date.now() / 60000) * 60000 - 120000 + 50000;
       await client`insert into reservations (gpu_id, user_id, created_by_user_id, start_at, end_at, status, cancelled_at)
       values (${gpuRows.find((gpu) => gpu.gpu_uuid === gpuA)!.id}, ${alice.id}, ${alice.id}, ${new Date(base + 10000).toISOString()}, ${new Date(base + 70000).toISOString()}, 'cancelled', ${new Date(base + 15000).toISOString()})`;
+      const [savedWarning] =
+        await client`select value from platform_metadata where key = 'home_storage_warning_gib'`;
       vi.resetModules();
       vi.doMock('$lib/server/db', () => ({ getDatabase: () => database }));
       try {
@@ -193,6 +195,76 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
           loginMilliseconds: 20000,
           gpuMilliseconds: 40000
         });
+        // The dashboard shows the user's own storage and processes, nobody else's.
+        const dashboard = await import('../../../routes/dashboard/+page.server');
+        const settings = await import('../../../routes/admin/settings/+page.server');
+        const dashboardFor = async (user: typeof alice) =>
+          (await dashboard.load({
+            locals: {
+              user: {
+                id: user.id,
+                username: user.username,
+                posixUid: user.posix_uid,
+                role: 'user',
+                mustChangePassword: false
+              }
+            }
+          } as Parameters<typeof dashboard.load>[0]))!;
+        const saveWarning = (value: string, role = 'admin') =>
+          settings.actions.storage!({
+            locals: { user: { id: alice.id, role, mustChangePassword: false } },
+            request: new Request('http://localhost/admin/settings', {
+              method: 'POST',
+              body: new URLSearchParams({ homeStorageWarningGib: value })
+            })
+          } as Parameters<NonNullable<typeof settings.actions.storage>>[0]);
+        expect((await dashboardFor(alice)).running).toEqual({
+          processes: [],
+          unknownWorkstations: ['Usage test']
+        });
+        await client`update workstations set last_heartbeat_at = now(), inventory_observed_at = now() where id = ${workstation.id}`;
+        await client`update workstation_user_usage set storage_bytes = ${2 * 1024 ** 3} where workstation_id = ${workstation.id} and user_id = ${alice.id}`;
+        const [observation] =
+          await client`insert into gpu_observations (gpu_id, observed_at, utilization_percent, memory_used_bytes, memory_total_bytes)
+          values (${gpuRows[0].id}, date_trunc('milliseconds', now()), 0, 0, 1) returning id, observed_at`;
+        await client`update gpus set last_observed_at = ${observation.observed_at} where id = ${gpuRows[0].id}`;
+        await client`insert into gpu_process_observations (observation_id, pid, uid, username, command, memory_used_bytes)
+          values (${observation.id}, 21, ${alice.posix_uid}, ${alice.username}, 'mine', 5),
+            (${observation.id}, 22, ${bob.posix_uid}, ${bob.username}, 'theirs', 5),
+            (${observation.id}, 23, 1, ${alice.username}, 'wrong uid', 5)`;
+        await expect(saveWarning('1', 'user')).rejects.toMatchObject({ status: 303 });
+        expect(await saveWarning('1.5')).toMatchObject({ status: 400 });
+        expect(await saveWarning('1')).toMatchObject({ success: true });
+        const mine = await dashboardFor(alice);
+        expect(mine.running.unknownWorkstations).toEqual([]);
+        expect(mine.running.processes).toHaveLength(1);
+        expect(mine.running.processes[0]).toMatchObject({ pid: 21, booking: 'none' });
+        expect(mine.assignments[0]).toMatchObject({
+          storageBytes: 2 * 1024 ** 3,
+          storageOverLimit: true
+        });
+        expect(mine.assignments[0]).not.toHaveProperty('inventory');
+        expect(mine.assignments[0].disk).toEqual({ freeBytes: 1, totalBytes: 1 });
+        // A current booking is idle only without the owner's processes, after a grace period.
+        const thisMinute = Math.floor(Date.now() / 60000) * 60000;
+        const book = async (gpuId: string, startedMinutesAgo: number) =>
+          (
+            await client`insert into reservations (gpu_id, user_id, created_by_user_id, start_at, end_at)
+            values (${gpuId}, ${alice.id}, ${alice.id}, ${new Date(thisMinute - startedMinutesAgo * 60000).toISOString()}, ${new Date(thisMinute + 3600000).toISOString()}) returning id`
+          )[0].id;
+        await client`update gpus set last_observed_at = now() where id = ${gpuRows[1].id}`;
+        await book(gpuRows[0].id, 30);
+        const idle = await book(gpuRows[1].id, 30);
+        expect((await dashboardFor(alice)).idleBookingIds).toEqual([idle]);
+        expect((await dashboardFor(bob)).idleBookingIds).toEqual([]);
+        await client`update reservations set start_at = date_trunc('minute', now()) - interval '5 minutes' where id = ${idle}`;
+        expect((await dashboardFor(alice)).idleBookingIds).toEqual([]);
+        await client`update reservations set start_at = date_trunc('minute', now()) - interval '30 minutes' where id = ${idle}`;
+        await client`update workstations set inventory_observed_at = now() - interval '5 minutes' where id = ${workstation.id}`;
+        expect((await dashboardFor(alice)).idleBookingIds).toEqual([]);
+        await client`update workstations set inventory_observed_at = now() where id = ${workstation.id}`;
+        expect(await saveWarning('0')).toMatchObject({ success: true });
+        expect((await dashboardFor(alice)).assignments[0].storageOverLimit).toBe(false);
         // A home that no longer belongs to the user clears the size.
         await heartbeat(220000, {
           bootId: 'reboot-3',
@@ -205,6 +277,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')(
       } finally {
         vi.doUnmock('$lib/server/db');
         vi.resetModules();
+        await client`delete from platform_metadata where key = 'home_storage_warning_gib'`;
+        if (savedWarning)
+          await client`insert into platform_metadata (key, value) values ('home_storage_warning_gib', ${savedWarning.value})`;
+        await client`delete from audit_events where actor_user_id = ${alice.id}`;
         await client`delete from reservations where user_id in (${alice.id}, ${bob.id})`;
         await client`delete from workstation_assignments where workstation_id=${workstation.id}`;
         await client`delete from gpus where workstation_id=${workstation.id}`;

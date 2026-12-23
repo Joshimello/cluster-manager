@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ClockAlertIcon from '@lucide/svelte/icons/clock-alert';
+  import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
   import { enhance } from '$app/forms';
@@ -10,6 +12,8 @@
     type BoardGpu,
     type BoardSlot
   } from '$lib/components/gpu-availability-board.svelte';
+  import MyProcessesTable from '$lib/components/my-processes-table.svelte';
+  import MyWorkstationsTable from '$lib/components/my-workstations-table.svelte';
   import PageHeader from '$lib/components/page-header.svelte';
   import ReservationDetailsDialog, {
     type ReservationDetails
@@ -18,14 +22,12 @@
   import { Switch } from '$lib/components/ui/switch/index.js';
   import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
   import FeedbackAlert from '$lib/components/feedback-alert.svelte';
-  import StatusBadge from '$lib/components/status-badge.svelte';
-  import { Badge } from '$lib/components/ui/badge/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
+  import * as Alert from '$lib/components/ui/alert/index.js';
   import * as Card from '$lib/components/ui/card/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
   import * as Select from '$lib/components/ui/select/index.js';
-  import * as Table from '$lib/components/ui/table/index.js';
 
   let { data, form } = $props();
   let availableOnly = $state(false);
@@ -42,6 +44,10 @@
     data.gpus.filter(
       (gpu) => workstationFilter === 'all' || gpu.workstationId === workstationFilter
     )
+  );
+  let largeHomes = $derived(data.assignments.filter((entry) => entry.storageOverLimit));
+  let idleBookings = $derived(
+    data.schedule.filter((booking) => data.idleBookingIds.includes(booking.id))
   );
   let selectedGpu = $derived(data.gpus.find((gpu) => gpu.id === selectedGpuId));
   function freeSlotsOn(day: BoardDay) {
@@ -155,42 +161,11 @@
       total: data.policy.overnightSlotsPerWeek
     }
   ]);
-  const stateOrder = { current: 0, upcoming: 1, completed: 2, cancelled: 2 } as const;
-  let reservationRows = $derived(
-    data.myReservations.toSorted((left, right) => {
-      const byState = stateOrder[left.state] - stateOrder[right.state];
-      if (byState) return byState;
-      const delta = left.startAt.getTime() - right.startAt.getTime();
-      return left.state === 'upcoming' ? delta : -delta;
-    })
-  );
-  const stateLabels = {
-    current: 'In progress',
-    upcoming: 'Upcoming',
-    completed: 'Completed',
-    cancelled: 'Cancelled'
-  } as const;
-  let dayFormat = $derived(
-    new Intl.DateTimeFormat('en-MY', {
-      timeZone: data.timeZone,
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short'
-    })
-  );
   const shortDay = new Intl.DateTimeFormat('en-MY', {
     timeZone: 'UTC',
     weekday: 'short',
     day: 'numeric'
   });
-  let timeFormat = $derived(
-    new Intl.DateTimeFormat('en-MY', {
-      timeZone: data.timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23'
-    })
-  );
   const submitReservation: SubmitFunction = () => {
     submitting = true;
     nowMs = Date.now();
@@ -256,15 +231,39 @@
 <svelte:head><title>Dashboard</title></svelte:head>
 <main class="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
   <div class="flex flex-wrap items-end justify-between gap-4">
-    <PageHeader
-      title="Dashboard"
-      description={`Book GPUs and find your workstation access. Times are shown in ${data.timeZone}.`}
-    />
+    <PageHeader title="Dashboard" description={`Times are in ${data.timeZone}.`} />
   </div>
 
   {#if form?.message && !(form.action === 'create' && !form.success)}
     <FeedbackAlert message={form.message} success={form.success} />
   {/if}
+
+  {#if largeHomes.length > 0}
+    <Alert.Root role="status" class="border-amber-500/50 bg-amber-500/10">
+      <HardDriveIcon class="text-amber-700 dark:text-amber-400" />
+      <Alert.Title>
+        Home folder over {data.homeStorageWarningGib} GiB on {largeHomes
+          .map((home) => home.workstationDisplayName)
+          .join(', ')}
+      </Alert.Title>
+      <Alert.Description>Please remove files you no longer need.</Alert.Description>
+    </Alert.Root>
+  {/if}
+
+  {#each idleBookings as booking (booking.id)}
+    <Alert.Root role="status" class="items-center">
+      <ClockAlertIcon />
+      <Alert.Title
+        >{booking.workstationName} · GPU {booking.gpuIndex} is booked but idle</Alert.Title
+      >
+      <Alert.Description>Not using it? Free it up for others.</Alert.Description>
+      <Alert.Action class="top-1/2 -translate-y-1/2">
+        <Button type="button" size="sm" variant="outline" onclick={() => showBooking(booking)}
+          >Release</Button
+        >
+      </Alert.Action>
+    </Alert.Root>
+  {/each}
 
   {#if data.gpus.length === 0}
     <Empty.Root class="border">
@@ -463,108 +462,24 @@
           Workstation access
         </h2>
         <p class="text-muted-foreground text-sm">
-          Your assigned Linux workstations. Log in with your SSH password, which you can change in <a
+          Log in with your SSH password. <a
             class="underline underline-offset-4"
-            href={resolve('/settings')}>account settings</a
-          >.
+            href={resolve('/settings')}>Change it</a
+          >
         </p>
       </div>
-      <div class="grid gap-4 md:grid-cols-2">
-        {#each data.assignments as assignment (assignment.workstationId)}
-          <Card.Root>
-            <Card.Header>
-              <Card.Title>{assignment.workstationDisplayName}</Card.Title>
-              <Card.Description>{assignment.workstationName}</Card.Description>
-            </Card.Header>
-            <Card.Content class="grid gap-3">
-              <div><StatusBadge status={assignment.provisioningStatus} /></div>
-              {#if assignment.provisioningStatus === 'applied' && assignment.sshAddress}
-                <code class="bg-muted block overflow-x-auto rounded-md border p-3 text-sm">
-                  {assignment.sshCommand}
-                </code>
-              {:else if assignment.provisioningStatus === 'applied'}
-                <p class="text-muted-foreground text-sm">
-                  The SSH address is not available yet. Ask an administrator to set it in
-                  workstation settings.
-                </p>
-              {:else}
-                <p class="text-muted-foreground text-sm">
-                  SSH access will be available after your account is applied to this workstation.
-                </p>
-              {/if}
-              {#if assignment.provisioningMessage}
-                <p class="text-muted-foreground text-sm">{assignment.provisioningMessage}</p>
-              {/if}
-            </Card.Content>
-          </Card.Root>
-        {/each}
-      </div>
+      <MyWorkstationsTable assignments={data.assignments} />
+    </section>
+    <section class="grid gap-3" aria-labelledby="running-heading">
+      <h2 id="running-heading" class="text-xl font-semibold tracking-tight">Your GPU processes</h2>
+      <MyProcessesTable running={data.running} timeZone={data.timeZone} />
     </section>
   {:else}
     <Card.Root class="border-dashed" size="sm">
       <Card.Header>
         <Card.Title>No workstation assignment</Card.Title>
-        <Card.Description>
-          An administrator must assign your account before SSH access is available. Administrators
-          can reserve any active GPU without an assignment.
-        </Card.Description>
+        <Card.Description>Ask an administrator for access.</Card.Description>
       </Card.Header>
     </Card.Root>
   {/if}
-  <Card.Root>
-    <Card.Header>
-      <Card.Title>Your reservations</Card.Title>
-      <Card.Description
-        >Current and upcoming bookings, plus the past 7 days. Select one for details or to cancel
-        it.</Card.Description
-      >
-    </Card.Header>
-    <Card.Content class={reservationRows.length > 0 ? 'px-0' : undefined}>
-      {#if reservationRows.length === 0}
-        <p class="text-muted-foreground text-sm">No reservations in the past week.</p>
-      {:else}
-        <Table.Root>
-          <Table.Header>
-            <Table.Row>
-              <Table.Head class="pl-6">GPU</Table.Head>
-              <Table.Head>Day</Table.Head>
-              <Table.Head>Time</Table.Head>
-              <Table.Head class="pr-6">Status</Table.Head>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {#each reservationRows as reservation (reservation.id)}
-              <Table.Row
-                class={[
-                  'cursor-pointer',
-                  (reservation.state === 'completed' || reservation.state === 'cancelled') &&
-                    'text-muted-foreground'
-                ]}
-                onclick={() => showBooking(reservation)}
-              >
-                <Table.Cell class="pl-6 font-medium"
-                  >{reservation.workstationName} · GPU {reservation.gpuIndex}</Table.Cell
-                >
-                <Table.Cell>{dayFormat.format(reservation.startAt)}</Table.Cell>
-                <Table.Cell class="tabular-nums"
-                  >{timeFormat.format(reservation.startAt)}–{timeFormat.format(
-                    reservation.endAt
-                  )}</Table.Cell
-                >
-                <Table.Cell class="pr-6">
-                  <Badge
-                    variant={reservation.state === 'current'
-                      ? 'default'
-                      : reservation.state === 'upcoming'
-                        ? 'outline'
-                        : 'secondary'}>{stateLabels[reservation.state]}</Badge
-                  >
-                </Table.Cell>
-              </Table.Row>
-            {/each}
-          </Table.Body>
-        </Table.Root>
-      {/if}
-    </Card.Content>
-  </Card.Root>
 </main>

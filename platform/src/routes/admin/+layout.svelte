@@ -4,6 +4,7 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
   import MonitorCogIcon from '@lucide/svelte/icons/monitor-cog';
   import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+  import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import UsersIcon from '@lucide/svelte/icons/users';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
@@ -28,6 +29,7 @@
     {
       label: 'Platform',
       items: [
+        { href: resolve('/admin/settings'), label: 'Settings', icon: SlidersHorizontalIcon },
         { href: resolve('/admin/audit'), label: 'Audit history', icon: ClipboardListIcon },
         { href: resolve('/admin/updates'), label: 'Updates', icon: DownloadIcon }
       ]
